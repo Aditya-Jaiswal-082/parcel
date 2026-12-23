@@ -1,6 +1,7 @@
 'use strict';
 
 const get = require('../get');
+const isMongooseDocument = require('../isMongooseDocument');
 const mpath = require('mpath');
 const parseProjection = require('../projection/parseProjection');
 
@@ -16,12 +17,12 @@ module.exports = function removeDeselectedForeignField(foreignFields, options, d
     return;
   }
   for (const foreignField of foreignFields) {
-    if (!projection.hasOwnProperty('-' + foreignField)) {
+    if (!Object.hasOwn(projection, '-' + foreignField)) {
       continue;
     }
 
     for (const val of docs) {
-      if (val.$__ != null) {
+      if (isMongooseDocument(val)) {
         mpath.unset(foreignField, val._doc);
       } else {
         mpath.unset(foreignField, val);

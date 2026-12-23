@@ -1,422 +1,169 @@
-// routes/admin.js
 const express = require('express');
-const router = express.Router();
 const { authenticate, authorizeRoles } = require('../middleware/authMiddleware');
-
+const { z, body, query, objectId, idParam, email, name } = require('../middleware/validate');
 const User = require('../models/User');
 const Delivery = require('../models/Delivery');
 const Notification = require('../models/Notification');
 const sendEmail = require('../utils/sendEmail');
+const { sendVerification } = require('../utils/verifyEmail');
+const { notify } = require('../utils/notify');
 
-// 📦 Generate a unique tracking ID
-const generateTrackingId = () => {
-  const prefix = 'TRK';
-  const random = Math.random().toString(36).substring(2, 8).toUpperCase();
-  const timestamp = Date.now().toString().slice(-5);
-  return `${prefix}-${random}-${timestamp}`;
-};
+const router = express.Router();
+router.param('id', idParam);
+router.use(authenticate, authorizeRoles('admin'));
 
-// ✅ Protect ALL admin routes with authentication and admin-only access
-router.use(authenticate);
-router.use(authorizeRoles('admin'));
+const audit = (req, message) => console.log(`audit: admin ${req.user._id} ${message}`);
 
-// 📊 Dashboard statistics
 router.get('/dashboard', async (req, res) => {
-  try {
-    const totalUsers = await User.countDocuments({ role: { $ne: 'admin' } });
-    const totalAgents = await User.countDocuments({ role: 'agent' });
-    const totalDeliveries = await Delivery.countDocuments();
-    const pendingDeliveries = await Delivery.countDocuments({ status: 'pending' });
-    const assignedDeliveries = await Delivery.countDocuments({ status: 'assigned' });
-    const completedDeliveries = await Delivery.countDocuments({ status: 'delivered' });
-    
-    res.status(200).json({
-      stats: {
-        totalUsers,
-        totalAgents,
-        totalDeliveries,
-        pendingDeliveries,
-        assignedDeliveries,
-        completedDeliveries
-      }
-    });
-  } catch (err) {
-    console.error('❌ Error fetching dashboard stats:', err.message);
-    res.status(500).json({ error: 'Server error' });
-  }
+  const [byStatus, byRole] = await Promise.all([
+    Delivery.aggregate([{ $group: { _id: '$status', n: { $sum: 1 } } }]),
+    User.aggregate([{ $group: { _id: '$role', n: { $sum: 1 } } }]),
+  ]);
+  const toMap = (rows) => Object.fromEntries(rows.map((r) => [r._id, r.n]));
+  res.json({ deliveries: toMap(byStatus), users: toMap(byRole) });
 });
 
-// ✅ GET all users
 router.get('/users', async (req, res) => {
-  try {
-    const users = await User.find().select('name email role createdAt');
-    res.status(200).json(users);
-  } catch (err) {
-    console.error('❌ Error fetching users:', err.message);
-    res.status(500).json({ error: 'Server error' });
-  }
+  res.json(await User.find().select('name email role createdAt emailVerified').sort({ createdAt: -1 }));
 });
 
-// ✅ GET users by role
-router.get('/users/:role', async (req, res) => {
-  try {
-    const { role } = req.params;
-    const validRoles = ['user', 'agent', 'admin'];
-    
-    if (!validRoles.includes(role)) {
-      return res.status(400).json({ error: 'Invalid role' });
-    }
-
-    const users = await User.find({ role }).select('name email role createdAt');
-    res.status(200).json(users);
-  } catch (err) {
-    console.error('❌ Error fetching users by role:', err.message);
-    res.status(500).json({ error: 'Server error' });
-  }
-});
-
-// ✅ GET only agents
 router.get('/agents', async (req, res) => {
-  try {
-    const agents = await User.find({ role: 'agent' }).select('name email role');
-    res.status(200).json(agents);
-  } catch (err) {
-    console.error('❌ Error fetching agents:', err.message);
-    res.status(500).json({ error: 'Server error' });
-  }
+  res.json(await User.find({ role: 'agent' }).select('name email role').sort({ name: 1 }));
 });
 
-// 📦 GET all deliveries
-router.get('/deliveries', async (req, res) => {
-  try {
-    const deliveries = await Delivery.find()
-      .populate('userId', 'name email')
-      .populate('assignedAgent', 'name email')
-      .sort({ createdAt: -1 });
-    
-    res.status(200).json(deliveries);
-  } catch (err) {
-    console.error('❌ Error fetching deliveries:', err.message);
-    res.status(500).json({ error: 'Server error' });
-  }
-});
+const ACTIVE = ['assigned', 'picked_up', 'in_transit'];
+const isLastAdmin = async (user) => user.role === 'admin' && (await User.countDocuments({ role: 'admin' })) <= 1;
 
-// 📦 GET deliveries by status
-router.get('/deliveries/:status', async (req, res) => {
-  try {
-    const { status } = req.params;
-    const deliveries = await Delivery.find({ status })
-      .populate('userId', 'name email')
-      .populate('assignedAgent', 'name email')
-      .sort({ createdAt: -1 });
-    
-    res.status(200).json(deliveries);
-  } catch (err) {
-    console.error('❌ Error fetching deliveries by status:', err.message);
-    res.status(500).json({ error: 'Server error' });
-  }
-});
-
-// ✅ ASSIGN delivery to agent and send notification
-router.patch('/assign-delivery/:deliveryId', async (req, res) => {
-  const { deliveryId } = req.params;
-  const { agentId } = req.body;
-
-  try {
-    const delivery = await Delivery.findById(deliveryId).populate('userId', 'name email');
-    if (!delivery) return res.status(404).json({ error: 'Delivery not found' });
-
-    if (delivery.assignedAgent) {
-      return res.status(400).json({ error: 'Delivery already assigned' });
-    }
-
-    if (!delivery.pickupAddress || !delivery.deliveryAddress || !delivery.contactNumber) {
-      return res.status(400).json({ error: 'Delivery missing required details' });
-    }
-
-    if (!delivery.trackingId) {
-      delivery.trackingId = generateTrackingId();
-      console.warn(`⚠️ Assigned new trackingId to delivery: ${delivery.trackingId}`);
-    }
-
-    delivery.assignedAgent = agentId;
-    delivery.status = 'assigned';
-    delivery.statusUpdates.push({ status: 'assigned', timestamp: new Date() });
-
-    await delivery.save();
-
-    // In-app notification to agent
-    const notification = new Notification({
-      userId: agentId,
-      message: `📦 You have been assigned a delivery from ${delivery.pickupAddress} to ${delivery.deliveryAddress}`
-    });
-    await notification.save();
-
-    // Email notification to user
-    const agent = await User.findById(agentId);
-    const subject = '📦 Delivery Assigned';
-    const message = `Hello ${delivery.userId.name},\n\nYour delivery (Tracking ID: ${delivery.trackingId}) has been assigned to our agent ${agent.name}.\nThey will be reaching you soon to pick up the parcel.\n\nThanks for choosing our service!\n\n- Team`;
-
-    try {
-      await sendEmail(delivery.userId.email, subject, message);
-    } catch (err) {
-      console.error(`❌ Failed to send email to user:`, err.message);
-    }
-
-    res.status(200).json({ message: '✅ Delivery assigned to agent and user notified' });
-
-  } catch (err) {
-    console.error('❌ Admin assign error:', err.message);
-    res.status(500).json({ error: 'Server error during assignment' });
-  }
-});
-
-// 📦 Update delivery status manually
-router.patch('/delivery/:deliveryId/status', async (req, res) => {
-  const { deliveryId } = req.params;
-  const { status, notes } = req.body;
-
-  try {
-    const delivery = await Delivery.findById(deliveryId).populate('userId', 'name email');
-    if (!delivery) return res.status(404).json({ error: 'Delivery not found' });
-
-    const validStatuses = ['pending', 'assigned', 'picked_up', 'in_transit', 'delivered', 'cancelled'];
-    if (!validStatuses.includes(status)) {
-      return res.status(400).json({ error: 'Invalid status' });
-    }
-
-    delivery.status = status;
-    delivery.statusUpdates.push({ 
-      status, 
-      timestamp: new Date(),
-      notes: notes || `Status updated by admin`
-    });
-
-    await delivery.save();
-
-    // Notify user about status change
-    const notification = new Notification({
-      userId: delivery.userId._id,
-      message: `📦 Your delivery (${delivery.trackingId}) status updated to: ${status.replace('_', ' ').toUpperCase()}`
-    });
-    await notification.save();
-
-    res.status(200).json({ message: '✅ Delivery status updated successfully' });
-  } catch (err) {
-    console.error('❌ Error updating delivery status:', err.message);
-    res.status(500).json({ error: 'Server error' });
-  }
-});
-
-// ✅ UPDATE user details or role
-router.patch('/user/:id', async (req, res) => {
-  const { name, email, role } = req.body;
-
-  try {
+router.patch(
+  '/user/:id',
+  body(z.object({ name: name.optional(), email: email.optional(), role: z.enum(['user', 'agent', 'admin']).optional() })),
+  async (req, res) => {
     const user = await User.findById(req.params.id);
     if (!user) return res.status(404).json({ error: 'User not found' });
-
+    const { name, role } = req.body;
     const previousRole = user.role;
-    let roleChanged = false;
+    const newEmail = req.body.email?.toLowerCase();
 
-    if (name) user.name = name;
-    if (email) user.email = email;
-
-    if (role && role !== user.role) {
-      const validRoles = ['user', 'agent', 'admin'];
-      if (!validRoles.includes(role)) {
-        return res.status(400).json({ error: 'Invalid role' });
+    if (role && role !== previousRole) {
+      if (user._id.equals(req.user._id)) return res.status(400).json({ error: "You can't change your own role" });
+      if (await isLastAdmin(user)) return res.status(400).json({ error: 'There must be at least one admin' });
+      if (previousRole === 'agent' && (await Delivery.exists({ assignedAgent: user._id, status: { $in: ACTIVE } }))) {
+        return res.status(409).json({ error: 'This agent still has parcels in progress' });
+      }
+      if (role !== 'user' && user.emailVerified === false) {
+        return res.status(409).json({ error: "This person hasn't confirmed their email yet" });
       }
       user.role = role;
-      roleChanged = true;
+      user.tokenVersion = (user.tokenVersion || 0) + 1;
     }
-
+    if (name) user.name = name;
+    if (newEmail && newEmail !== user.email.toLowerCase()) {
+      if (await User.findByEmail(newEmail)) return res.status(409).json({ error: 'That email is already in use' });
+      user.email = newEmail;
+      user.emailVerified = false;
+      user.tokenVersion = (user.tokenVersion || 0) + 1;
+    }
+    const emailChanged = user.isModified('email');
     await user.save();
+    if (emailChanged) sendVerification(user).catch((err) => console.error('Verification failed:', err.message));
 
-    if (roleChanged) {
-      const messageToUser = `Your role has been changed from ${previousRole} to ${role}`;
-      const subjectToUser = '🛂 Your Role Has Been Updated';
-
-      await new Notification({ userId: user._id, message: messageToUser }).save();
-
-      try {
-        await sendEmail(user.email, subjectToUser, messageToUser);
-      } catch (err) {
-        console.error(`❌ Failed to send role change email to ${user.email}:`, err.message);
-      }
-
-      const admins = await User.find({ role: 'admin' });
-      const messageToAdmins = `User ${user.name} (${user.email}) role changed from ${previousRole} to ${role}`;
-      const subjectToAdmins = '👤 User Role Updated';
-
-      for (const admin of admins) {
-        await new Notification({ userId: admin._id, message: messageToAdmins }).save();
-        try {
-          await sendEmail(admin.email, subjectToAdmins, messageToAdmins);
-        } catch (err) {
-          console.error(`❌ Failed to email admin ${admin.email}:`, err.message);
-        }
-      }
+    if (user.role !== previousRole) {
+      audit(req, `changed role of ${user._id} from ${previousRole} to ${user.role}`);
+      const message = `Your role changed from ${previousRole} to ${user.role}. Log in again to continue.`;
+      await notify(user._id, message, { type: 'system', priority: 'high' });
+      sendEmail(user.email, 'Your Parcel Swift role changed', message);
     }
-
-    res.status(200).json({ message: '✅ User updated successfully', user });
-  } catch (err) {
-    console.error('❌ Error updating user:', err.message);
-    res.status(500).json({ error: 'Server error' });
+    res.json({ message: 'User updated', user });
   }
-});
+);
 
-// ✅ DELETE user
 router.delete('/user/:id', async (req, res) => {
-  try {
-    const deleted = await User.findByIdAndDelete(req.params.id);
-    if (!deleted) return res.status(404).json({ error: 'User not found' });
-    res.status(200).json({ message: '🗑️ User deleted successfully' });
-  } catch (err) {
-    console.error('❌ Error deleting user:', err.message);
-    res.status(500).json({ error: 'Server error' });
-  }
+  const user = await User.findById(req.params.id);
+  if (!user) return res.status(404).json({ error: 'User not found' });
+  if (user._id.equals(req.user._id)) return res.status(400).json({ error: "You can't delete your own account here" });
+  if (await isLastAdmin(user)) return res.status(400).json({ error: 'There must be at least one admin' });
+  const busy = await Delivery.exists({
+    $or: [
+      { assignedAgent: user._id, status: { $in: ACTIVE } },
+      { userId: user._id, status: { $nin: ['delivered', 'cancelled'] } },
+    ],
+  });
+  if (busy) return res.status(409).json({ error: 'This person still has parcels in progress' });
+  await User.deleteOne({ _id: user._id });
+  await Notification.deleteMany({ userId: user._id });
+  audit(req, `deleted user ${user._id}`);
+  res.json({ message: 'User deleted' });
 });
 
-// routes/admin.js (add this at the bottom or appropriate place)
-
-router.get('/agent-tasks', async (req, res) => {
-  try {
-    const { agentId } = req.query;
-
-    // Build filter: only deliveries with assigned agent
-    const filter = { assignedAgent: { $exists: true, $ne: null } };
-    if (agentId) {
-      filter.assignedAgent = agentId;
-    }
-
-    const deliveries = await Delivery.find(filter)
-      .populate('assignedAgent', 'name email')
-      .populate('userId', 'name email')
-      .sort({ assignedAt: -1 });
-
-    const response = deliveries.map(delivery => ({
-      deliveryId: delivery._id,
-      trackingId: delivery.trackingId,
-      agent: delivery.assignedAgent,
-      user: delivery.userId,
-      pickupAddress: delivery.pickupAddress,
-      deliveryAddress: delivery.deliveryAddress,
-      status: delivery.status,
-      assignedAt: delivery.assignedAt,
-      createdAt: delivery.createdAt,
-      lastUpdated: delivery.updatedAt,
-    }));
-
-    res.status(200).json(response);
-  } catch (error) {
-    console.error('Error fetching agent tasks:', error);
-    res.status(500).json({ error: 'Server error loading agent tasks' });
-  }
+router.get('/agent-tasks', query(z.object({ agentId: objectId.optional() })), async (req, res) => {
+  const { agentId } = req.validQuery;
+  const deliveries = await Delivery.find({ assignedAgent: agentId || { $ne: null } })
+    .populate('assignedAgent', 'name email')
+    .populate('userId', 'name email')
+    .sort({ assignedAt: -1 })
+    .limit(1000)
+    .lean();
+  res.json(
+    deliveries.map((d) => ({
+      deliveryId: d._id,
+      trackingId: d.trackingId,
+      agent: d.assignedAgent,
+      user: d.userId,
+      pickupAddress: d.pickupAddress,
+      deliveryAddress: d.deliveryAddress,
+      status: d.status,
+      assignedAt: d.assignedAt,
+      createdAt: d.createdAt,
+      lastUpdated: d.updatedAt,
+    }))
+  );
 });
 
+const when = z.iso.datetime({ offset: true }).optional();
 
-// 🔔 GET all notifications
-router.get('/notifications', async (req, res) => {
-  try {
-    const notifications = await Notification.find()
-      .populate('userId', 'name email')
-      .sort({ createdAt: -1 })
-      .limit(50);
-    
-    res.status(200).json(notifications);
-  } catch (err) {
-    console.error('❌ Error fetching notifications:', err.message);
-    res.status(500).json({ error: 'Server error' });
+router.get('/agent-earnings', query(z.object({ from: when, to: when })), async (req, res) => {
+  const { from, to } = req.validQuery;
+  const delivered = { status: 'delivered' };
+  if (from || to) {
+    delivered.timestamp = { ...(from && { $gte: new Date(from) }), ...(to && { $lte: new Date(to) }) };
   }
-});
-
-
-// routes/admin.js (add below existing routes)
-
-router.get('/agent-earnings', async (req, res) => {
-  try {
-    const { from, to } = req.query; // ISO date strings, optional filter
-
-    // Build filter for date range on assignedAt or createdAt or deliveredAt
-    const dateFilter = {};
-    if (from) dateFilter.$gte = new Date(from);
-    if (to) dateFilter.$lte = new Date(to);
-
-    const matchFilter = {
-      assignedAgent: { $exists: true, $ne: null },
-      status: 'delivered', // or only completed deliveries count as earnings
-    };
-    if (from || to) {
-      matchFilter.assignedAt = dateFilter;
-    }
-
-    const aggregation = await Delivery.aggregate([
-      { $match: matchFilter },
+  res.json(
+    await Delivery.aggregate([
+      { $match: { assignedAgent: { $type: 'objectId' }, status: 'delivered', statusUpdates: { $elemMatch: delivered } } },
       {
         $group: {
-          _id: "$assignedAgent",
-          totalEarnings: { $sum: "$amount" }, // your earning field
+          _id: '$assignedAgent',
+          totalEarnings: { $sum: { $ifNull: ['$estimatedPrice', { $ifNull: ['$price', 0] }] } },
           deliveriesCount: { $sum: 1 },
-        }
+        },
       },
-      {
-        $lookup: {
-          from: "users",      // collection name for users
-          localField: "_id",
-          foreignField: "_id",
-          as: "agent"
-        }
-      },
-      { $unwind: "$agent" },
+      { $lookup: { from: 'users', localField: '_id', foreignField: '_id', as: 'agent' } },
       {
         $project: {
           _id: 0,
-          agentId: "$agent._id",
-          agentName: "$agent.name",
-          agentEmail: "$agent.email",
+          agentId: '$_id',
+          agentName: { $ifNull: [{ $first: '$agent.name' }, 'Deleted agent'] },
           totalEarnings: 1,
-          deliveriesCount: 1
-        }
+          deliveriesCount: 1,
+        },
       },
-      { $sort: { totalEarnings: -1 } }
-    ]);
-
-    res.status(200).json(aggregation);
-  } catch (err) {
-    console.error('❌ Error in /agent-earnings:', err);
-    res.status(500).json({ error: 'Server error' });
-  }
+      { $sort: { totalEarnings: -1 } },
+    ])
+  );
 });
 
-
-// 📢 Send broadcast notification
-router.post('/broadcast', async (req, res) => {
-  const { message, userType } = req.body;
-
-  try {
-    let userQuery = {};
-    if (userType === 'users') userQuery = { role: 'user' };
-    if (userType === 'agents') userQuery = { role: 'agent' };
-    if (userType === 'all') userQuery = { role: { $ne: 'admin' } };
-
-    const users = await User.find(userQuery);
-    
-    const notifications = users.map(user => ({
-      userId: user._id,
-      message: `📢 Admin Announcement: ${message}`
-    }));
-
-    await Notification.insertMany(notifications);
-
-    res.status(200).json({ 
-      message: `✅ Broadcast sent to ${users.length} users`,
-      count: users.length 
-    });
-  } catch (err) {
-    console.error('❌ Error sending broadcast:', err.message);
-    res.status(500).json({ error: 'Server error' });
+router.post(
+  '/broadcast',
+  body(z.object({ message: z.string().trim().min(1, 'Enter a message').max(500), userType: z.enum(['users', 'agents', 'all']) })),
+  async (req, res) => {
+    const role = { users: 'user', agents: 'agent', all: { $ne: 'admin' } }[req.body.userType];
+    const users = await User.find({ role }).select('_id').lean();
+    await Notification.insertMany(
+      users.map((u) => ({ userId: u._id, message: `Announcement: ${req.body.message}`, type: 'system' }))
+    );
+    audit(req, `sent a broadcast to ${users.length} people`);
+    res.json({ message: `Sent to ${users.length} people`, count: users.length });
   }
-});
+);
 
 module.exports = router;

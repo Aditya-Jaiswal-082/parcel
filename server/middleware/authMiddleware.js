@@ -1,95 +1,56 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const config = require('../config');
 
-// ✅ Enhanced authentication middleware
-const authenticate = async (req, res, next) => {
+const COOKIE = 'ps_session';
+const HOUR = 60 * 60 * 1000;
+// Admins are logged out sooner, and have ten minutes to enter their code
+const maxAge = (user, mfa) => (user.role !== 'admin' ? 7 * 24 * HOUR : mfa ? 12 * HOUR : HOUR / 6);
+
+const cookieOptions = { httpOnly: true, secure: config.isProd, sameSite: 'lax', path: '/' };
+
+// The token holds only the user id and a version. The role is always read from
+// the database, and raising the version signs the user out everywhere.
+function startSession(res, user, mfa = false) {
+  const age = maxAge(user, mfa);
+  const token = jwt.sign({ id: user._id.toString(), v: user.tokenVersion || 0, mfa }, config.jwtSecret, {
+    algorithm: 'HS256',
+    expiresIn: age / 1000,
+  });
+  res.cookie(COOKIE, token, { ...cookieOptions, maxAge: age });
+}
+
+const endSession = (res) => res.clearCookie(COOKIE, cookieOptions);
+
+// What an admin still has to do before their session counts, if anything
+const pendingStep = (user, mfa) => (user.role !== 'admin' || mfa ? null : user.totpEnabled ? 'code' : 'setup');
+
+const check = (allowPending) => async (req, res, next) => {
+  let payload;
   try {
-    const authHeader = req.headers.authorization;
-    
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return res.status(401).json({ 
-        error: 'No valid authorization header provided',
-        details: 'Expected format: Bearer <token>'
-      });
-    }
-
-    const token = authHeader.split(' ')[1];
-    
-    if (!token) {
-      return res.status(401).json({ error: 'No token provided' });
-    }
-
-    // Verify JWT
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    
-    if (!decoded.id) {
-      return res.status(401).json({ error: 'Invalid token structure' });
-    }
-
-    // Find user
-    const user = await User.findById(decoded.id).select('-password');
-    
-    if (!user) {
-      return res.status(401).json({ 
-        error: 'User not found',
-        details: 'User may have been deleted or deactivated'
-      });
-    }
-
-    // Check if user is active (if you have this field)
-    if (user.status && user.status !== 'active') {
-      return res.status(401).json({ error: 'User account is inactive' });
-    }
-
-    req.user = user;
-    next();
-    
-  } catch (err) {
-    console.error('Authentication error:', err.message);
-    
-    if (err.name === 'JsonWebTokenError') {
-      return res.status(401).json({ error: 'Invalid token format' });
-    }
-    if (err.name === 'TokenExpiredError') {
-      return res.status(401).json({ error: 'Token expired' });
-    }
-    
-    return res.status(500).json({ error: 'Authentication failed', details: err.message });
+    payload = jwt.verify(req.cookies[COOKIE], config.jwtSecret, { algorithms: ['HS256'] });
+  } catch {
+    return res.status(401).json({ error: 'Log in to continue' });
   }
+  const user = await User.findById(payload.id);
+  if (!user || (user.tokenVersion || 0) !== payload.v) {
+    endSession(res);
+    return res.status(401).json({ error: 'Your session has ended. Log in again.' });
+  }
+  req.user = user;
+  req.mfa = payload.mfa === true;
+  if (!allowPending && pendingStep(user, req.mfa)) {
+    return res.status(403).json({ error: 'Finish two-step login first' });
+  }
+  next();
 };
 
-// ✅ Enhanced role authorization middleware
-const authorizeRoles = (...roles) => {
-  return (req, res, next) => {
-    try {
-      if (!req.user) {
-        return res.status(401).json({ error: 'User not authenticated' });
-      }
+// Every route uses authenticate, so an admin's password alone opens nothing.
+const authenticate = check(false);
+// Only for the few routes needed to finish logging in, or to log out.
+const authenticatePartial = check(true);
 
-      if (!req.user.role) {
-        return res.status(403).json({ 
-          error: 'User role not defined',
-          details: 'Please contact administrator to assign role'
-        });
-      }
+const authorizeRoles = (...roles) => (req, res, next) =>
+  roles.includes(req.user?.role) ? next() : res.status(403).json({ error: "You don't have access to this" });
 
-      // Convert to lowercase for case-insensitive comparison
-      const userRole = req.user.role.toLowerCase();
-      const allowedRoles = roles.map(role => role.toLowerCase());
-
-      if (!allowedRoles.includes(userRole)) {
-        return res.status(403).json({ 
-          error: 'Access denied: insufficient permissions',
-          details: `Required roles: ${roles.join(', ')}. Your role: ${req.user.role}`
-        });
-      }
-
-      next();
-    } catch (err) {
-      console.error('Authorization error:', err.message);
-      return res.status(500).json({ error: 'Authorization check failed' });
-    }
-  };
-};
-
-module.exports = { authenticate, authorizeRoles };
+module.exports = { authenticate, authenticatePartial, pendingStep, authorizeRoles, startSession, endSession };

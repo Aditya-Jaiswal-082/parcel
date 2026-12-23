@@ -1,28 +1,22 @@
-// File: server/utils/sendEmail.js
 const nodemailer = require('nodemailer');
+const config = require('../config');
 
-const sendEmail = async (to, subject, text) => {
+let transporter;
+
+// Never throws: email is a courtesy and must not fail the request that triggered it.
+module.exports = async function sendEmail(to, subject, text) {
+  if (!to) return;
+  if (!config.emailUser || !config.emailPass) {
+    if (!config.isProd && process.env.NODE_ENV !== 'test') console.log(`[email not configured] ${subject}\n${text}`);
+    return;
+  }
+  transporter ??= nodemailer.createTransport({
+    service: 'gmail',
+    auth: { user: config.emailUser, pass: config.emailPass },
+  });
   try {
-    const transporter = nodemailer.createTransport({
-      service: 'gmail',
-      auth: {
-        user: process.env.EMAIL_USER, // Your Gmail address
-        pass: process.env.EMAIL_PASS  // Your Gmail App Password (not your Gmail login password!)
-      }
-    });
-
-    const mailOptions = {
-      from: process.env.EMAIL_USER,
-      to,
-      subject,
-      text
-    };
-
-    const info = await transporter.sendMail(mailOptions);
-    console.log('✅ Email sent: ' + info.response);
-  } catch (error) {
-    console.error('❌ Email sending failed:', error.message);
+    await transporter.sendMail({ from: config.emailUser, to, subject, text });
+  } catch (err) {
+    console.error('Email failed:', err.message);
   }
 };
-
-module.exports = sendEmail;

@@ -1,279 +1,83 @@
-<div align="center">
-ParcelSwift
-A Modern Home-to-Home Parcel Delivery Platform
+# Parcel Swift
 
-Role-Based • Secure • Scalable • Production-Ready
+Home-to-home parcel delivery. Customers book a pickup and follow it, agents claim jobs and update them, admins run the operation.
 
-Live Demo (https://parcelswift.vercel.app)
- •
-Backend API (https://parcel-swift.onrender.com)
+- **client**: React 19, Vite and three.js
+- **server**: Node, Express 5 and MongoDB
 
-</div>
+## Run it locally
 
-✨ Overview
+You need Node 20.19 or newer and a MongoDB database.
 
-ParcelSwift is a full-stack web application designed to streamline home-to-home parcel delivery through a secure, role-based system.
-It provides dedicated dashboards for Customers, Delivery Agents, and Administrators, enabling transparent delivery tracking, efficient agent assignment, and automated notifications.
-
-Built as a real-world logistics solution for individuals, SMEs, and local vendors.
-
-
-Why ParcelSwift?
-
-Real-world logistics use case
-Role-based access control (RBAC)
-Google Maps powered pricing & tracking
-Secure JWT authentication
-Deployed on cloud (Vercel + Render)
-Scalable backend architecture
-
-💠User Roles & Features
-
-1. Customer
-
-Create parcel delivery requests
-
-Google Maps Autocomplete for pickup & drop
-
-Distance-based delivery pricing
-
-Unique tracking ID for every parcel
-
-Real-time delivery status tracking
-
-Email notifications at every stage
-
-Cash on Delivery (COD)
-
-
-2. Delivery Agent
-
-View unassigned & assigned deliveries
-
-Claim delivery requests
-
-Update delivery status step-by-step
-
-Confirm COD payment at pickup
-
-In-app notifications
-
-3. Administrator
-
-Assign deliveries to agents
-
-Monitor complete delivery lifecycle
-
-Handle cancellations with reasons
-
-Manage users & agents
-
-Full system visibility
-
-
-🔄 Delivery Lifecycle
-
-Created → Assigned → On Pickup → Payment Done → In Progress → Delivered
-
-
-This structured flow ensures transparency, accountability, and traceability.
-
-
-🧠 Problem Solved
-
-Traditional delivery systems suffer from:
-
-Poor transparency
-
-Manual coordination
-
-Limited notifications
-
-Enterprise-only solutions
-
-ParcelSwift solves this by offering:
-
-Clear multi-step tracking
-
-Automated notifications
-
-Secure role-based workflows
-
-Affordable logistics for SMEs
-
-
-Tech Stack
-
-Frontend
-
-⚛️ React.js
-
-🎨 Tailwind CSS
-
-🧠 JavaScript
-
-Backend
-
-🟢 Node.js
-
-🚀 Express.js
-
-🔐 JWT Authentication
-
-Database
-
-🍃 MongoDB
-
-☁️ MongoDB Atlas
-
-Integrations
-
-📍 Google Maps Autocomplete API
-
-📏 Google Distance Matrix API
-
-📧 Nodemailer
-
-Tools & Platforms
-
-Git & GitHub
-
-Postman
-
-VS Code
-
-npm
-
-Vercel (Frontend Hosting)
-
-Render (Backend Hosting)
-
-
-Deployment Architecture
-
-React Frontend (Vercel)
-        ↓
-Node.js + Express API (Render)
-        ↓
-MongoDB Atlas
-        ↓
-Google Maps APIs & Email Services
-
-
-🔐 Security
-
-JWT-based authentication
-
-Role-based authorization
-
-Secure REST APIs
-
-Duplicate order prevention
-
-Environment-based configuration
-
-
-
-⚙️ Local Setup (Run Locally)
-1️⃣ Clone the Repository
-git clone https://github.com/Aditya-Jaiswal-082/parcel.git
-cd parcelswift
-
-2️⃣ Install Dependencies
-Backend
-cd backend
+```bash
+cd server
 npm install
+cp .env.example .env     # then fill in MONGO_URI and JWT_SECRET
+npm run dev              # http://localhost:5000
+```
 
-Frontend
-cd ../frontend
+```bash
+cd client
 npm install
+npm start                # http://localhost:3000
+```
 
-3️⃣ Configure Environment Variables
+Without a Google key in development, every trip is priced as 5 km.
 
-Create a .env file inside the backend folder:
+### The first admin
 
-MONGO_URI=your_mongodb_connection_string 
-JWT_SECRET=your_jwt_secret
-GOOGLE_MAPS_API_KEY=your_google_maps_api_key
-EMAIL_USER=your_email
-EMAIL_PASS=your_email_password
+Everyone who signs up is a customer. Sign up on the site, then:
 
+```bash
+cd server
+npm run set-role -- you@example.com admin
+```
 
-⚠️ Do not commit .env files to GitHub.
-Add .env file in the .gitignore
+At the next login the site shows a QR code. Scan it with an authenticator app such as Google Authenticator: every admin login needs a code from it. If an admin loses their phone, run `npm run reset-two-step -- you@example.com`.
 
-4️⃣ Run the Application
+After that, change roles on the People page. `npm run list-staff` lists every admin and agent.
 
-Start Backend
-cd backend
-npm start
+New customers must confirm their email before booking. In development without Gmail settings, the link is printed in the server's terminal.
 
-Runs on:
+## Deploy
 
-http://localhost:5000
+**Server (Render)**. Set these variables:
 
+| Variable | Value |
+| --- | --- |
+| `MONGO_URI` | Your MongoDB connection string |
+| `JWT_SECRET` | At least 32 random characters. The server won't start with less. |
+| `FRONTEND_URL` | `https://parcelswift.vercel.app` |
+| `GOOGLE_MAPS_API_KEY` | A key with the Distance Matrix API and Places API (New) enabled. Without the first, bookings are refused. The second gives address suggestions. |
+| `EMAIL_USER`, `EMAIL_PASS` | Gmail address and app password. Required: new customers can't book until they open the emailed link. |
 
-Start Frontend
-cd frontend
-npm start
+Start command: `npm start`. Don't set `NODE_ENV` to `development` there.
 
-Runs on:
+**Client (Vercel)**. Set the root directory to `client`. `vercel.json` handles the build, the security headers, and passing `/api` through to the server. If the server's address changes, update it there. The client needs no environment variables. Delete `REACT_APP_GOOGLE_MAPS_API_KEY` and `REACT_APP_API_BASE_URL` from Vercel, and delete the old browser key in Google Cloud.
 
-http://localhost:3000
+Deploy both together: the new client doesn't work with the old server, or the other way round.
 
+## Tests
 
-Testing
+```bash
+cd server
+TEST_MONGO_URI=mongodb://127.0.0.1:27017/parcelswift_test npm test
+```
 
-Unit Testing (Backend APIs)
+The database is wiped, so its name must contain "test".
 
-Integration Testing (Frontend ↔ Backend)
+## How security works
 
-Manual User Acceptance Testing (User / Agent / Admin)
+- **Sessions** are HttpOnly, SameSite cookies that page scripts can't read. Changing a password or role ends existing sessions.
+- **Roles** are read from the database on each request. Signing up always creates a customer.
+- **Admins** also need a code from an authenticator app. Until it is entered, the session can't open anything. Admin sessions last 12 hours.
+- **Keys and passwords** stay on the server. The browser asks our server for address suggestions, and the server asks Google.
+- **Prices** are worked out on the server (`server/utils/pricing.js`). A total sent by the browser is only compared.
+- **Input** passes through a schema (`server/middleware/validate.js`), which also stops MongoDB operator injection.
+- **Tracking pages** are public and show only status and city.
+- **Agents** see names and phone numbers only for jobs they have claimed.
+- **Limits** apply to logins, sign ups, password resets, tracking and quotes. They are counted in memory, so use a shared store such as Redis if you run more than one server.
 
-API testing using Postman
+Changing `JWT_SECRET` logs everyone out and makes saved authenticator secrets unreadable, so run `reset-two-step` for each admin afterwards.
 
-
-
-Current Limitations
-
-Only Cash on Delivery supported
-
-No live GPS tracking yet
-
-Agent assignment is semi-manual
-
-Rewards & referral system pending
-
-
-Future Enhancements
-
-💳 UPI / Wallet / Card payments
-
-📡 Live parcel tracking (WebSockets + GPS)
-
-🤖 AI-based agent assignment
-
-🎁 Referral & rewards system
-
-📊 Advanced admin analytics
-
-🧩 E-commerce platform integration
-
-
-Aditya Jaiswal
-jaiswaladitya.vercel.app
-Bachelor of Engineering – Computer Science
-Parul University, Vadodara
-
-
-📄 License
-
-Developed as a major academic project.
-Open for learning, demonstration, and portfolio use.
-
-<div align="center">
-⭐ If you like this project, give it a star
-
-Built with a real-world engineering mindset.
-
-</div>
+Payment is cash at pickup only.

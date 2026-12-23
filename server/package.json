@@ -1,22 +1,35 @@
 {
-  "name": "server",
-  "version": "1.0.0",
+  "name": "parcelswift-server",
+  "version": "2.0.0",
+  "private": true,
   "main": "index.js",
-  "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+  "engines": {
+    "node": ">=20"
   },
-  "keywords": [],
-  "author": "",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "node --watch index.js",
+    "test": "node --test",
+    "set-role": "node scripts/set-role.js",
+    "reset-two-step": "node scripts/reset-two-step.js",
+    "list-staff": "node scripts/list-staff.js"
+  },
   "license": "ISC",
-  "description": "",
   "dependencies": {
-    "axios": "^1.10.0",
-    "bcryptjs": "^3.0.2",
+    "bcryptjs": "^3.0.3",
+    "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
     "dotenv": "^17.0.0",
-    "express": "^5.1.0",
-    "jsonwebtoken": "^9.0.2",
-    "mongoose": "^8.16.1",
-    "nodemailer": "^7.0.5"
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.6",
+    "helmet": "^9.0.0",
+    "jsonwebtoken": "^9.0.3",
+    "mongoose": "^9.13.6",
+    "nodemailer": "^11.1.0",
+    "qrcode": "^1.5.4",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "supertest": "^7.3.2"
   }
 }

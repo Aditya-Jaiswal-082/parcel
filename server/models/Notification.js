@@ -18,7 +18,7 @@ const notificationSchema = new mongoose.Schema({
   },
   type: {
     type: String,
-    enum: ['delivery', 'assignment', 'status_update', 'system', 'general'],
+    enum: ['delivery', 'assignment', 'status_update', 'order_confirmation', 'cancellation', 'system', 'general'],
     default: 'general'
   },
   priority: {

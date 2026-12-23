@@ -32,7 +32,8 @@ const StatusUpdateSchema = new mongoose.Schema({
   reason: {
     type: String,
     default: null
-  }
+  },
+  notes: String
 });
 
 // Main Delivery schema
@@ -163,6 +164,9 @@ const DeliverySchema = new mongoose.Schema({
     total: Number
   },
 
+  // Sent by the booking page so a double click or retry can't create two orders
+  requestId: String,
+
   // Timestamps
   assignedAt: Date,
   createdAt: {
@@ -176,13 +180,16 @@ const DeliverySchema = new mongoose.Schema({
 });
 
 // Middleware to auto-update updatedAt before saving
-DeliverySchema.pre('save', function (next) {
+DeliverySchema.pre('save', async function () {
   this.updatedAt = new Date();
-  next();
 });
 
 // ✅ Useful indexes (trackingId removed to avoid duplicate)
 DeliverySchema.index({ userId: 1 });
+DeliverySchema.index(
+  { userId: 1, requestId: 1 },
+  { unique: true, partialFilterExpression: { requestId: { $type: 'string' } } }
+);
 DeliverySchema.index({ assignedAgent: 1 });
 DeliverySchema.index({ status: 1 });
 DeliverySchema.index({ createdAt: -1 });

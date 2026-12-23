@@ -3,53 +3,80 @@
 module.exports = parallelLimit;
 
 /*!
- * ignore
+ * Run `fn` over every entry of `params` with at most `limit` calls in flight at
+ * a time, resolving to the results in input order. Currently only used by
+ * `Model.insertMany()` to bound how many documents validate concurrently.
  */
 
-function parallelLimit(fns, limit, callback) {
-  let numInProgress = 0;
-  let numFinished = 0;
-  let error = null;
-
-  if (limit <= 0) {
+async function parallelLimit(params, fn, limit) {
+  if (!(limit > 0)) {
     throw new Error('Limit must be positive');
   }
 
-  if (fns.length === 0) {
-    return callback(null, []);
+  const length = params.length;
+  if (length === 0) {
+    return [];
   }
 
-  for (let i = 0; i < fns.length && i < limit; ++i) {
-    _start();
-  }
-
-  function _start() {
-    fns[numFinished + numInProgress](_done(numFinished + numInProgress));
-    ++numInProgress;
-  }
-
-  const results = [];
-
-  function _done(index) {
-    return (err, res) => {
-      --numInProgress;
-      ++numFinished;
-
-      if (error != null) {
-        return;
+  const results = new Array(length);
+  // Fast path: there's nothing to bound, so kick everything off and wait once
+  // instead of running the worker pool below.
+  if (limit >= length) {
+    for (let i = 0; i < length; ++i) {
+      try {
+        results[i] = fn(params[i], i);
+      } catch (err) {
+        // Stop launching, but still hand the calls already in flight to
+        // `Promise.all()` so a later rejection from one of them is handled.
+        results[i] = Promise.reject(err);
+        results.length = i + 1;
+        break;
       }
-      if (err != null) {
-        error = err;
-        return callback(error);
-      }
-
-      results[index] = res;
-
-      if (numFinished === fns.length) {
-        return callback(null, results);
-      } else if (numFinished + numInProgress < fns.length) {
-        _start();
-      }
-    };
+    }
+    return Promise.all(results);
   }
+
+  let nextIndex = 0;
+  let hasError = false;
+  let firstError = null;
+
+  function worker() {
+    if (nextIndex >= length || hasError) {
+      return undefined;
+    }
+    const index = nextIndex++;
+    let promise;
+    try {
+      promise = Promise.resolve(fn(params[index], index));
+    } catch (err) {
+      if (!hasError) {
+        hasError = true;
+        firstError = err;
+      }
+      return undefined;
+    }
+    return promise.then(
+      (val) => {
+        results[index] = val;
+        return worker();
+      },
+      (err) => {
+        if (!hasError) {
+          hasError = true;
+          firstError = err;
+        }
+      }
+    );
+  }
+
+  const workers = [];
+  for (let i = 0; i < limit; ++i) {
+    workers.push(worker());
+  }
+  await Promise.all(workers);
+
+  if (hasError) {
+    throw firstError;
+  }
+  return results;
 }

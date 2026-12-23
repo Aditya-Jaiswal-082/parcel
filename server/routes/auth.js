@@ -1,127 +1,160 @@
-// server/routes/auth.js
-const express = require("express");
-const bcrypt = require("bcryptjs");
-const jwt = require("jsonwebtoken");
-const User = require("../models/User");
-const crypto = require("crypto");
-const nodemailer = require("nodemailer");
+const express = require('express');
+const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
+const User = require('../models/User');
+const config = require('../config');
+const QRCode = require('qrcode');
+const sendEmail = require('../utils/sendEmail');
+const totp = require('../utils/totp');
+const { sendVerification, sha256 } = require('../utils/verifyEmail');
+const { z, body, email, name, password } = require('../middleware/validate');
+const { authenticate, authenticatePartial, pendingStep, startSession, endSession } = require('../middleware/authMiddleware');
+const limits = require('../middleware/limits');
 
 const router = express.Router();
 
-const transporter = nodemailer.createTransport({
-  service: "gmail",
-  auth: {
-    user: process.env.EMAIL_USER,
-    pass: process.env.EMAIL_PASS
-  }
-});
+const ROUNDS = 12;
+// Compared against when the email is unknown, so both cases take the same time
+const DUMMY_HASH = bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), ROUNDS);
 
-// REGISTER
-router.post("/register", async (req, res) => {
-  const { name, email, password, role } = req.body;
+// All the browser ever learns about an account. step: what an admin must do before anything else opens.
+const publicUser = (u, mfa) => {
+  const step = pendingStep(u, mfa);
+  return { id: u._id.toString(), name: u.name, email: u.email, role: u.role, emailVerified: u.emailVerified !== false, step };
+};
 
+// Sign up always creates a customer. Only an admin can change a role.
+router.post('/register', limits.registerLimiter, body(z.object({ name, email, password })), async (req, res) => {
+  const { name, password } = req.body;
+  const email = req.body.email.toLowerCase();
+  const taken = { error: 'An account with this email already exists. Log in instead.' };
+  if (await User.findByEmail(email)) return res.status(409).json(taken);
   try {
-    const userExists = await User.findOne({ email });
-    if (userExists) return res.status(400).json({ message: "User already exists" });
-
-    const hashedPassword = await bcrypt.hash(password, 10);
-    const newUser = new User({
-      name,
-      email,
-      password: hashedPassword,
-      role: role || "user"
-    });
-
-    await newUser.save();
-    res.status(201).json({ message: "User created successfully" });
+    const user = await User.create({ name, email, password: await bcrypt.hash(password, ROUNDS), role: 'user', emailVerified: false });
+    startSession(res, user);
+    res.status(201).json({ user: publicUser(user) });
+    sendVerification(user).catch((err) => console.error('Verification failed:', err.message));
   } catch (err) {
-    console.error("Register Error:", err);
-    res.status(500).json({ message: "Error creating user" });
+    if (err.code === 11000) return res.status(409).json(taken);
+    throw err;
   }
 });
 
-// LOGIN
-router.post("/login", async (req, res) => {
-  const { email, password } = req.body;
+router.post(
+  '/login',
+  body(z.object({ email, password: z.string('Enter your password').min(1, 'Enter your password').max(200) })),
+  limits.loginLimiters,
+  async (req, res) => {
+    const user = await User.findByEmail(req.body.email, '+password');
+    const match = await bcrypt.compare(req.body.password, user?.password || DUMMY_HASH);
+    if (!user || !match) return res.status(401).json({ error: 'Email or password is incorrect' });
+    if (bcrypt.getRounds(user.password) < ROUNDS) {
+      user.password = await bcrypt.hash(req.body.password, ROUNDS);
+      await user.save();
+    }
+    startSession(res, user);
+    res.json({ user: publicUser(user) });
+  }
+);
 
+router.get('/me', authenticatePartial, (req, res) => res.json({ user: publicUser(req.user, req.mfa) }));
+
+// ---------- Two-step login for admins ----------
+
+// Offered only until an authenticator is confirmed. After that, resetting it needs database access.
+router.post('/two-step/setup', authenticatePartial, async (req, res) => {
+  if (pendingStep(req.user, req.mfa) !== 'setup') return res.status(403).json({ error: 'Two-step login is already set up' });
+  const secret = totp.newSecret();
+  await User.updateOne({ _id: req.user._id, totpEnabled: { $ne: true } }, { $set: { totpSecret: totp.seal(secret) } });
+  const key = totp.toBase32(secret);
+  const uri = `otpauth://totp/${encodeURIComponent(`Parcel Swift:${req.user.email}`)}?secret=${key}&issuer=Parcel%20Swift`;
+  const svg = await QRCode.toString(uri, { type: 'svg', margin: 1 });
+  res.json({ key, qr: `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}` });
+});
+
+const code = z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code');
+
+router.post('/two-step/verify', authenticatePartial, limits.codeLimiter, body(z.object({ code })), async (req, res) => {
+  if (!pendingStep(req.user, req.mfa)) return res.json({ user: publicUser(req.user, req.mfa) });
+  const { totpSecret } = await User.findById(req.user._id).select('+totpSecret');
+  const step = totpSecret ? totp.matchStep(totp.open(totpSecret), req.body.code) : null;
+  // Conditional update: each code works once, even if two requests arrive together
+  const user =
+    step !== null &&
+    (await User.findOneAndUpdate(
+      { _id: req.user._id, totpSecret, $or: [{ totpLastStep: null }, { totpLastStep: { $lt: step } }] },
+      { $set: { totpLastStep: step, totpEnabled: true } },
+      { returnDocument: 'after' }
+    ));
+  if (!user) return res.status(401).json({ error: "That code isn't right, or was already used. Try the next one." });
+  startSession(res, user, true);
+  res.json({ user: publicUser(user, true) });
+});
+
+// ---------- Email confirmation ----------
+
+router.post('/verify-email/:token', limits.resetLimiter, async (req, res) => {
+  const user = await User.findOneAndUpdate(
+    { verifyToken: sha256(req.params.token), verifyExpires: { $gt: new Date() } },
+    { $set: { emailVerified: true }, $unset: { verifyToken: 1, verifyExpires: 1 } }
+  );
+  if (!user) return res.status(400).json({ error: 'This link has expired or was already used.' });
+  res.json({ message: 'Email confirmed' });
+});
+
+router.post('/resend-verification', authenticate, limits.verifyLimiter, async (req, res) => {
+  if (req.user.emailVerified === false) await sendVerification(req.user);
+  res.json({ message: `We sent a new link to ${req.user.email}` });
+});
+
+router.post('/logout', (req, res) => {
+  endSession(res);
+  res.json({ message: 'Logged out' });
+});
+
+// Signs out every device, including ones where a session was stolen
+router.post('/logout-all', authenticatePartial, async (req, res) => {
+  await User.updateOne({ _id: req.user._id }, { $inc: { tokenVersion: 1 } });
+  endSession(res);
+  res.json({ message: 'Logged out everywhere' });
+});
+
+router.post('/forgot-password', body(z.object({ email })), limits.forgotLimiters, async (req, res) => {
+  // Reply first, so timing doesn't reveal whether the account exists
+  res.json({ message: 'If that email has an account, a reset link is on its way.' });
   try {
-    const user = await User.findOne({ email });
-    if (!user) return res.status(404).json({ message: "User not found" });
-
-    const isMatch = await bcrypt.compare(password, user.password);
-    if (!isMatch) return res.status(401).json({ message: "Invalid credentials" });
-
-    const token = jwt.sign(
-      { id: user._id, role: user.role },
-      process.env.JWT_SECRET,
-      { expiresIn: "7d" }
+    const user = await User.findByEmail(req.body.email);
+    if (!user) return;
+    const token = crypto.randomBytes(32).toString('hex');
+    await User.updateOne(
+      { _id: user._id },
+      { $set: { resetPasswordToken: sha256(token), resetPasswordExpires: new Date(Date.now() + 30 * 60 * 1000) } }
     );
-
-    res.json({
-      token,
-      role: user.role,
-      userId: user._id.toString()
-    });
+    await sendEmail(
+      user.email,
+      'Reset your Parcel Swift password',
+      `Someone asked to reset your password. To choose a new one, open this link within 30 minutes:\n\n` +
+        `${config.frontendUrl}/reset-password/${token}\n\nIf this wasn't you, ignore this email.`
+    );
   } catch (err) {
-    console.error("Login Error:", err);
-    res.status(500).json({ message: "Login error" });
+    console.error('Forgot password failed:', err.message);
   }
 });
 
-// FORGOT PASSWORD
-router.post("/forgot-password", async (req, res) => {
-  const { email } = req.body;
-
-  try {
-    const user = await User.findOne({ email });
-    if (!user) {
-      return res.json({ message: "If that email exists, a reset link has been sent." });
+router.post('/reset-password/:token', limits.resetLimiter, body(z.object({ password })), async (req, res) => {
+  // Hash first, then claim the token in one step so it can only ever be used once
+  const hash = await bcrypt.hash(req.body.password, ROUNDS);
+  const user = await User.findOneAndUpdate(
+    { resetPasswordToken: sha256(req.params.token), resetPasswordExpires: { $gt: new Date() } },
+    {
+      // The link came by email, so this also proves the address is theirs
+      $set: { password: hash, emailVerified: true },
+      $unset: { resetPasswordToken: 1, resetPasswordExpires: 1, verifyToken: 1, verifyExpires: 1 },
+      $inc: { tokenVersion: 1 },
     }
-
-    const token = crypto.randomBytes(32).toString("hex");
-    user.resetPasswordToken = token;
-    user.resetPasswordExpires = Date.now() + 3600000;
-    await user.save();
-
-    const resetUrl = `${process.env.FRONTEND_URL}/reset-password/${token}`;
-
-    await transporter.sendMail({
-      to: user.email,
-      subject: "Password Reset Request",
-      html: `
-        <p>You requested a password reset.</p>
-        <p><a href="${resetUrl}">Reset Password</a></p>
-      `
-    });
-
-    res.json({ message: "If that email exists, a reset link has been sent." });
-  } catch (err) {
-    console.error("Forgot Password Error:", err);
-    res.status(500).json({ message: "Error sending reset link" });
-  }
+  );
+  if (!user) return res.status(400).json({ error: 'This reset link has expired or was already used. Request a new one.' });
+  res.json({ message: 'Password changed' });
 });
 
-// RESET PASSWORD
-router.post("/reset-password/:token", async (req, res) => {
-  try {
-    const user = await User.findOne({
-      resetPasswordToken: req.params.token,
-      resetPasswordExpires: { $gt: Date.now() }
-    });
-
-    if (!user) {
-      return res.status(400).json({ message: "Token invalid or expired" });
-    }
-
-    user.password = await bcrypt.hash(req.body.password, 10);
-    user.resetPasswordToken = undefined;
-    user.resetPasswordExpires = undefined;
-
-    await user.save();
-    res.json({ message: "Password reset successful" });
-  } catch (err) {
-    res.status(500).json({ message: "Could not reset password" });
-  }
-});
-
-module.exports = router;
+module.exports = Object.assign(router, { ROUNDS, publicUser });

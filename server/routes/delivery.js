@@ -1,752 +1,259 @@
 const express = require('express');
-const mongoose = require('mongoose');
-const router = express.Router();
-const { authenticate, authorizeRoles } = require('../middleware/authMiddleware');
-
 const Delivery = require('../models/Delivery');
 const User = require('../models/User');
-const Notification = require('../models/Notification');
-const sendEmail = require('../utils/sendEmail');
+const { authenticate, authorizeRoles } = require('../middleware/authMiddleware');
+const { z, body, objectId, idParam } = require('../middleware/validate');
+const limits = require('../middleware/limits');
+const { priceFor, publicRates } = require('../utils/pricing');
+const { drivingKm } = require('../utils/distance');
+const { generateTrackingId, publicArea } = require('../utils/tracking');
+const { notify, announceNewDelivery } = require('../utils/notify');
+const { STATUSES, OPEN, assign, changeStatus, cancel } = require('../utils/deliveryActions');
+const { startOfToday, startOfTomorrow } = require('../utils/dates');
 
-const generateTrackingId = () => {
-  const prefix = 'TRK';
-  const random = Math.random().toString(36).substring(2, 8).toUpperCase();
-  const timestamp = Date.now().toString().slice(-5);
-  return `${prefix}-${random}-${timestamp}`;
-};
+const router = express.Router();
+for (const p of ['id', 'deliveryId', 'userId', 'agentId']) router.param(p, idParam);
 
-// ✅ PUBLIC ROUTES (no authentication required)
+// ---------- Public ----------
 
-// Track a delivery by its tracking ID
-router.get('/track/:trackingId', async (req, res) => {
-  try {
-    const delivery = await Delivery.findOne({ trackingId: req.params.trackingId })
-      .populate('userId', 'name email')
-      .populate('assignedAgent', 'name email');
-
-    if (!delivery) return res.status(404).json({ error: 'Tracking ID not found' });
-
-    res.status(200).json(delivery);
-  } catch (err) {
-    console.error('Error in tracking:', err.message);
-    res.status(500).json({ error: 'Server error' });
-  }
+// Anyone holding a tracking ID can see progress, but no names, phones, emails or street addresses.
+router.get('/track/:trackingId', limits.trackLimiter, async (req, res) => {
+  const d = await Delivery.findOne({ trackingId: req.params.trackingId.trim().toUpperCase().slice(0, 40) }).lean();
+  if (!d) return res.status(404).json({ error: 'No parcel has this tracking ID. Check it and try again.' });
+  res.json({
+    trackingId: d.trackingId,
+    status: d.status,
+    urgency: d.urgency,
+    deliveryDate: d.deliveryDate,
+    from: publicArea(d.pickupAddress),
+    to: publicArea(d.deliveryAddress),
+    statusUpdates: d.statusUpdates.map(({ status, timestamp }) => ({ status, timestamp })),
+  });
 });
 
-// ✅ AUTHENTICATED ROUTES
-router.use(authenticate); // Apply authentication to all routes below
+router.get('/rates', (req, res) => res.json(publicRates()));
 
-// ✅ FIXED: Get agent statistics with proper ObjectId handling
-router.get('/agent/stats/:agentId', authorizeRoles('agent', 'admin'), async (req, res) => {
-  try {
-    const { agentId } = req.params;
-    
-    // Verify the agent is requesting their own stats (unless admin)
-    if (req.user.role === 'agent' && req.user._id.toString() !== agentId) {
-      return res.status(403).json({ error: 'Access denied' });
-    }
-    
-    // Validate ObjectId
-    if (!mongoose.Types.ObjectId.isValid(agentId)) {
-      return res.status(400).json({ error: 'Invalid agent ID' });
-    }
-    
-    // Get current date for today's stats
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const tomorrow = new Date(today);
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    
-    // Get total available deliveries (unassigned)
-    const totalAvailable = await Delivery.countDocuments({ 
-      $or: [
-        { assignedAgent: null },
-        { assignedAgent: { $exists: false } }
-      ],
-      status: { $in: ['pending', 'created'] }
-    });
-
-    // Get total assigned deliveries for this agent
-    const totalAssigned = await Delivery.countDocuments({ 
-      assignedAgent: agentId,
-      status: { $in: ['assigned', 'picked_up', 'in_transit'] }
-    });
-
-    // Get completed deliveries today
-    const completedToday = await Delivery.countDocuments({
-      assignedAgent: agentId,
-      status: 'delivered',
-      updatedAt: { $gte: today, $lt: tomorrow }
-    });
-
-    // ✅ FIXED: Calculate today's earnings with proper ObjectId conversion
-    let todaysEarnings = 0;
-    
-    try {
-      const earningsResult = await Delivery.aggregate([
-        {
-          $match: {
-            assignedAgent: new mongoose.Types.ObjectId(agentId), // Fixed ObjectId conversion
-            status: 'delivered',
-            updatedAt: { $gte: today, $lt: tomorrow }
-          }
-        },
-        {
-          $group: {
-            _id: null,
-            totalEarnings: { 
-              $sum: { 
-                $toDouble: { 
-                  $ifNull: [
-                    { $ifNull: ['$estimatedPrice', '$price'] }, 
-                    0
-                  ] 
-                } 
-              } 
-            }
-          }
-        }
-      ]);
-
-      todaysEarnings = earningsResult.length > 0 ? earningsResult[0].totalEarnings : 0;
-    } catch (aggregationError) {
-      console.error('Aggregation error, using fallback calculation:', aggregationError);
-      
-      // Fallback: Simple calculation without aggregation
-      const deliveredToday = await Delivery.find({
-        assignedAgent: agentId,
-        status: 'delivered',
-        updatedAt: { $gte: today, $lt: tomorrow }
-      }).select('estimatedPrice price');
-      
-      todaysEarnings = deliveredToday.reduce((total, delivery) => {
-        const price = delivery.estimatedPrice || delivery.price || 0;
-        return total + parseFloat(price);
-      }, 0);
-    }
-
-    console.log('Agent stats calculated:', {
-      totalAvailable,
-      totalAssigned,
-      completedToday,
-      earnings: Math.round(todaysEarnings)
-    });
-
-    res.status(200).json({
-      totalAvailable,
-      totalAssigned,
-      completedToday,
-      earnings: Math.round(todaysEarnings)
-    });
-
-  } catch (error) {
-    console.error('Error fetching agent stats:', error);
-    res.status(500).json({ 
-      error: 'Failed to fetch agent statistics',
-      details: error.message 
-    });
-  }
+const rough = z.object({ km: z.number().min(1).max(100), packageWeight: z.enum(['0-1', '1-3', '3-5', '5-10', '10+']), express: z.boolean() });
+router.post('/estimate', body(rough), (req, res) => {
+  const { km, packageWeight, express } = req.body;
+  res.json({ total: priceFor({ packageWeight, urgency: express ? 'express' : 'standard' }, km).total });
 });
 
-// Create new delivery (users and admin only)
-router.post('/create', authorizeRoles('user', 'admin'), async (req, res) => {
+// ---------- Signed in ----------
+
+router.use(authenticate);
+
+const text = (max) => z.string().trim().max(max);
+const required = (label, max, min = 1) => z.string(`Enter ${label}`).trim().min(min, `Enter ${label}`).max(max);
+const phone = (label) => z.string(`Enter ${label}`).trim().regex(/^\+?[\d\s()-]{10,15}$/, `Enter ${label}`);
+const flag = z.boolean().default(false);
+
+const priced = z.object({
+  pickupAddress: required('a full pickup address', 300, 10),
+  deliveryAddress: required('a full delivery address', 300, 10),
+  packageWeight: z.enum(['0-1', '1-3', '3-5', '5-10', '10+']).default('0-1'),
+  urgency: z.enum(['standard', 'express']).default('standard'),
+  fragile: flag,
+  requiresSignature: flag,
+  requiresPackaging: flag,
+  packagingType: z.enum(['small', 'medium', 'large', 'extra-large']).default('small'),
+  sameBuildingDelivery: flag,
+});
+
+// The same-building discount only applies when it really is one building
+const sameBuilding = [
+  (o) => !o.sameBuildingDelivery || o.pickupAddress === o.deliveryAddress,
+  { path: ['sameBuildingDelivery'], message: 'Same-building delivery needs one address for both ends' },
+];
+
+const orderSchema = priced
+  .extend({
+    description: required('what you are sending', 200),
+    contactNumber: phone('a valid phone number'),
+    senderName: required("the sender's name", 80),
+    recipientName: required("the recipient's name", 80),
+    recipientContact: phone('a valid phone number for the recipient'),
+    deliveryDate: z.iso
+      .date('Choose a delivery date')
+      .refine((d) => new Date(d) > new Date(Date.now() - 36 * 3600 * 1000), 'Choose today or a later date'),
+    deliveryTime: z.enum(['anytime', 'morning', 'afternoon', 'evening']).default('anytime'),
+    packageType: z.enum(['document', 'electronics', 'clothing', 'food', 'gifts', 'other']).default('other'),
+    specialInstructions: text(500).default(''),
+    additionalInfoPickup: text(200).default(''),
+    additionalInfoDelivery: text(200).default(''),
+    pickupUnit: text(40).default(''),
+    deliveryUnit: text(40).default(''),
+    expectedTotal: z.number(),
+    requestId: z.uuid(),
+  })
+  .refine(...sameBuilding)
+  .refine((o) => !o.sameBuildingDelivery || (o.pickupUnit && o.deliveryUnit && o.pickupUnit !== o.deliveryUnit), {
+    path: ['deliveryUnit'],
+    message: 'Enter two different unit numbers',
+  });
+
+async function quote(order) {
+  const km = order.sameBuildingDelivery ? 0.1 : await drivingKm(order.pickupAddress, order.deliveryAddress);
+  return { distanceKm: Math.round(km * 100) / 100, breakdown: priceFor(order, km) };
+}
+
+const mayBook = authorizeRoles('user', 'admin');
+
+router.post('/quote', mayBook, limits.quoteLimiter, body(priced.refine(...sameBuilding)), async (req, res) => {
+  res.json(await quote(req.body));
+});
+
+const confirmedEmail = (req, res, next) =>
+  req.user.emailVerified === false
+    ? res.status(403).json({ error: 'Confirm your email before booking. The link is in your inbox.' })
+    : next();
+
+router.post('/create', mayBook, confirmedEmail, limits.createLimiter, body(orderSchema), async (req, res) => {
+  const { expectedTotal, requestId, ...order } = req.body;
+  const reply = (d, status) => res.status(status).json({ trackingId: d.trackingId, deliveryId: d._id, price: d.estimatedPrice });
+
+  const existing = await Delivery.findOne({ userId: req.user._id, requestId });
+  if (existing) return reply(existing, 200);
+
+  // The price is worked out here. A total sent by the browser is only compared, never used.
+  const { distanceKm, breakdown } = await quote(order);
+  if (breakdown.total !== expectedTotal) {
+    return res.status(409).json({ error: 'The price has changed. Check the new total and confirm again.', distanceKm, breakdown });
+  }
+
+  let delivery;
   try {
-    const {
-      userId,
-      pickupAddress,
-      deliveryAddress,
-      description,
-      contactNumber,
-      deliveryDate,
-      pickupCoordinates,
-      deliveryCoordinates,
-      price,
-      estimatedPrice,
-      estimatedDistance,
-      // Enhanced fields from AddToCart
-      senderName,
-      recipientName,
-      recipientContact,
-      deliveryTime,
-      packageType,
-      packageWeight,
-      urgency,
-      fragile,
-      requiresSignature,
-      specialInstructions,
-      additionalInfoPickup,
-      additionalInfoDelivery,
-      requiresPackaging,
-      packagingType,
-      sameBuildingDelivery,
-      pickupUnit,
-      deliveryUnit,
-      pricingBreakdown
-    } = req.body;
-
-    if (!userId || !mongoose.Types.ObjectId.isValid(userId)) {
-      return res.status(400).json({ error: 'Valid user ID is required' });
-    }
-    if (pickupAddress.length < 10 || deliveryAddress.length < 10) {
-      return res.status(400).json({ error: 'Address too short. Please enter a valid full address.' });
-    }
-    if (!pickupAddress || !deliveryAddress) {
-      return res.status(400).json({ error: 'Pickup and delivery addresses are required' });
-    }
-    if (!pickupCoordinates || !deliveryCoordinates) {
-      return res.status(400).json({ error: 'Coordinates for both locations are required' });
-    }
-
-    const trackingId = generateTrackingId();
-    const finalPrice = estimatedPrice || price || 0;
-
-    const newDelivery = new Delivery({
-      userId,
-      pickupAddress,
-      deliveryAddress,
-      pickupLocation: pickupCoordinates,
-      deliveryLocation: deliveryCoordinates,
-      description,
-      contactNumber,
-      deliveryDate,
-      price: finalPrice,
-      estimatedPrice: finalPrice,
-      estimatedDistance,
-      trackingId,
+    delivery = await Delivery.create({
+      ...order,
+      requestId,
+      userId: req.user._id,
+      trackingId: generateTrackingId(),
+      estimatedDistance: distanceKm,
+      price: breakdown.total,
+      estimatedPrice: breakdown.total,
+      pricingBreakdown: breakdown,
       status: 'pending',
-      
-      // Enhanced fields
-      senderName,
-      recipientName,
-      recipientContact,
-      deliveryTime,
-      packageType,
-      packageWeight,
-      urgency,
-      fragile,
-      requiresSignature,
-      specialInstructions,
-      additionalInfoPickup,
-      additionalInfoDelivery,
-      requiresPackaging,
-      packagingType,
-      sameBuildingDelivery,
-      pickupUnit,
-      deliveryUnit,
-      pricingBreakdown,
-      
-      statusUpdates: [
-        {
-          status: 'pending',
-          timestamp: new Date()
-        }
-      ]
-    });
-
-    await newDelivery.save();
-
-    // Notify admins and agents
-    const usersToNotify = await User.find({ role: { $in: ['admin', 'agent'] } });
-
-    const subject = '📦 New Delivery Created';
-    const message = `A new delivery has been created:\n\nFrom: ${pickupAddress}\nTo: ${deliveryAddress}\nDescription: ${description}\nPackage Type: ${packageType}\nUrgency: ${urgency}\nEstimated Price: ₹${finalPrice}\n\nTracking ID: ${trackingId}`;
-
-    for (const user of usersToNotify) {
-      try {
-        await sendEmail(user.email, subject, message);
-      } catch (emailErr) {
-        console.error(`❌ Email error to ${user.email}:`, emailErr.message);
-      }
-
-      try {
-        const notification = new Notification({
-          userId: user._id,
-          message: `📦 New delivery created: ${pickupAddress} → ${deliveryAddress} (${trackingId})`,
-          type: 'delivery',
-          deliveryId: newDelivery._id
-        });
-        await notification.save();
-      } catch (notificationErr) {
-        console.error('Failed to create notification:', notificationErr);
-      }
-    }
-
-    // Notify user about successful creation
-    try {
-      const userNotification = new Notification({
-        userId,
-        message: `✅ Your delivery has been created successfully. Tracking ID: ${trackingId}`,
-        type: 'order_confirmation',
-        deliveryId: newDelivery._id
-      });
-      await userNotification.save();
-    } catch (notificationErr) {
-      console.error('Failed to create user notification:', notificationErr);
-    }
-
-    res.status(201).json({ 
-      message: '✅ Delivery created successfully', 
-      trackingId,
-      deliveryId: newDelivery._id,
-      estimatedPrice: finalPrice
+      statusUpdates: [{ status: 'pending', timestamp: new Date(), updatedBy: req.user._id }],
     });
   } catch (err) {
-    console.error('❌ Error in /create:', err.message);
-    res.status(500).json({ error: 'Internal server error' });
+    if (err.code !== 11000) throw err;
+    return reply(await Delivery.findOne({ userId: req.user._id, requestId }), 200);
   }
+
+  await notify(req.user._id, `Your delivery is booked. Tracking ID: ${delivery.trackingId}`, {
+    type: 'order_confirmation',
+    deliveryId: delivery._id,
+  });
+  reply(delivery, 201);
+  announceNewDelivery(delivery);
 });
 
-// Get all deliveries (admin only)
 router.get('/all', authorizeRoles('admin'), async (req, res) => {
-  try {
-    const deliveries = await Delivery.find()
+  res.json(
+    await Delivery.find()
       .populate('userId', 'name email')
       .populate('assignedAgent', 'name email')
-      .sort({ createdAt: -1 });
-    res.status(200).json(deliveries);
-  } catch (err) {
-    console.error('❌ Error fetching all deliveries:', err.message);
-    res.status(500).json({ error: 'Server error' });
-  }
+      .sort({ createdAt: -1 })
+      .limit(1000)
+      .lean()
+  );
 });
 
-// Get all unassigned deliveries (admin and agents)
+// Express jobs come first, then the longest wait.
+// Agents see enough to decide on a job. Names and phone numbers appear once they claim it.
+const JOB_FIELDS =
+  'trackingId pickupAddress deliveryAddress description packageType packageWeight urgency fragile ' +
+  'requiresSignature estimatedDistance estimatedPrice price deliveryDate deliveryTime status createdAt';
+
 router.get('/unassigned', authorizeRoles('admin', 'agent'), async (req, res) => {
-  try {
-    const deliveries = await Delivery.find({ 
-      $or: [
-        { assignedAgent: null },
-        { assignedAgent: { $exists: false } }
-      ],
-      status: { $in: ['pending', 'created'] }
+  const find = Delivery.find({ assignedAgent: null, status: { $in: OPEN } }).sort({ urgency: 1, createdAt: 1 }).limit(500);
+  if (req.user.role === 'admin') find.populate('userId', 'name email');
+  else find.select(JOB_FIELDS);
+  res.json(await find.lean());
+});
+
+const selfOrAdmin = (param) => (req, res, next) =>
+  req.user.role === 'admin' || req.user._id.equals(req.params[param])
+    ? next()
+    : res.status(403).json({ error: "You don't have access to this" });
+
+router.get('/user/:userId', selfOrAdmin('userId'), async (req, res) => {
+  res.json(
+    await Delivery.find({ userId: req.params.userId })
+      .select('-requestId -statusUpdates.updatedBy -__v').populate('assignedAgent', 'name').sort({ createdAt: -1 }).lean()
+  );
+});
+
+router.get('/assigned/:agentId', authorizeRoles('admin', 'agent'), selfOrAdmin('agentId'), async (req, res) => {
+  res.json(
+    await Delivery.find({ assignedAgent: req.params.agentId })
+      .select('-requestId -pricingBreakdown -statusUpdates.updatedBy -__v')
+      .populate('userId', 'name')
+      .sort({ createdAt: -1 })
+      .lean()
+  );
+});
+
+router.get('/agent/stats/:agentId', authorizeRoles('agent', 'admin'), selfOrAdmin('agentId'), async (req, res) => {
+  const assignedAgent = req.params.agentId;
+  const [totalAvailable, totalAssigned, deliveredToday] = await Promise.all([
+    Delivery.countDocuments({ assignedAgent: null, status: { $in: OPEN } }),
+    Delivery.countDocuments({ assignedAgent, status: { $in: ['assigned', 'picked_up', 'in_transit'] } }),
+    Delivery.find({
+      assignedAgent,
+      status: 'delivered',
+      statusUpdates: { $elemMatch: { status: 'delivered', timestamp: { $gte: startOfToday(), $lt: startOfTomorrow() } } },
     })
-      .populate('userId', 'name email')
-      .sort({ createdAt: -1 });
-    res.status(200).json(deliveries);
-  } catch (err) {
-    console.error('❌ Error fetching unassigned deliveries:', err.message);
-    res.status(500).json({ error: 'Failed to fetch unassigned deliveries' });
-  }
+      .select('estimatedPrice price')
+      .lean(),
+  ]);
+  res.json({
+    totalAvailable,
+    totalAssigned,
+    completedToday: deliveredToday.length,
+    earnings: deliveredToday.reduce((sum, d) => sum + (d.estimatedPrice ?? d.price ?? 0), 0),
+  });
 });
 
-// Get pending deliveries (admin and agents)
-router.get('/pending', authorizeRoles('admin', 'agent'), async (req, res) => {
-  try {
-    const pendingDeliveries = await Delivery.find({ status: { $in: ['pending', 'created'] } })
-      .populate('userId', 'name email')
-      .sort({ createdAt: -1 });
-    res.status(200).json(pendingDeliveries);
-  } catch (err) {
-    console.error('❌ Error fetching pending deliveries:', err.message);
-    res.status(500).json({ error: 'Server error' });
-  }
+router.post('/assign/:id', authorizeRoles('admin'), body(z.object({ agentId: objectId })), async (req, res) => {
+  const agent = await User.findOne({ _id: req.body.agentId, role: 'agent' });
+  if (!agent) return res.status(404).json({ error: 'Agent not found' });
+  await assign(req.params.id, agent, req.user);
+  res.json({ message: `Assigned to ${agent.name}` });
 });
 
-// Get user's deliveries
-router.get('/user/:userId', async (req, res) => {
-  const { userId } = req.params;
-  
-  // Users can only access their own deliveries, admins can access any
-  if (req.user.role !== 'admin' && req.user._id.toString() !== userId) {
-    return res.status(403).json({ error: 'Access denied' });
-  }
-
-  if (!mongoose.Types.ObjectId.isValid(userId)) {
-    return res.status(400).json({ error: 'Valid user ID required' });
-  }
-
-  try {
-    const deliveries = await Delivery.find({ userId })
-      .populate('assignedAgent', 'name email')
-      .sort({ createdAt: -1 });
-    res.status(200).json(deliveries);
-  } catch (err) {
-    console.error('❌ Error fetching user deliveries:', err.message);
-    res.status(500).json({ error: 'Failed to fetch deliveries' });
-  }
-});
-
-// Get agent's assigned deliveries
-router.get('/assigned/:agentId', authorizeRoles('admin', 'agent'), async (req, res) => {
-  const { agentId } = req.params;
-  
-  // Agents can only see their own assignments, admins can see any
-  if (req.user.role === 'agent' && req.user._id.toString() !== agentId) {
-    return res.status(403).json({ error: 'Access denied' });
-  }
-
-  if (!mongoose.Types.ObjectId.isValid(agentId)) {
-    return res.status(400).json({ error: 'Invalid agent ID' });
-  }
-
-  try {
-    const deliveries = await Delivery.find({ assignedAgent: agentId })
-      .populate('userId', 'name email')
-      .sort({ createdAt: -1 });
-
-    res.status(200).json(deliveries);
-  } catch (err) {
-    console.error('❌ Error fetching agent deliveries:', err.message);
-    res.status(500).json({ error: 'Server error' });
-  }
-});
-
-// Assign delivery to agent (admin only)
-router.post('/assign/:id', authorizeRoles('admin'), async (req, res) => {
-  try {
-    const { agentId } = req.body;
-
-    if (!mongoose.Types.ObjectId.isValid(agentId)) {
-      return res.status(400).json({ error: 'Invalid agent ID' });
-    }
-
-    const delivery = await Delivery.findById(req.params.id).populate('userId', 'name email');
-    if (!delivery) {
-      return res.status(404).json({ error: 'Delivery not found' });
-    }
-    if (delivery.assignedAgent) {
-      return res.status(400).json({ error: 'Delivery already assigned' });
-    }
-
-    const agent = await User.findById(agentId);
-    if (!agent || agent.role !== 'agent') {
-      return res.status(404).json({ error: 'Agent not found' });
-    }
-
-    // Assign delivery
-    delivery.assignedAgent = agentId;
-    delivery.status = 'assigned';
-    delivery.assignedAt = new Date();
-    delivery.statusUpdates.push({ 
-      status: 'assigned', 
-      timestamp: new Date(),
-      updatedBy: req.user._id 
-    });
-    await delivery.save();
-
-    // Notify agent (in-app)
-    try {
-      const notification = new Notification({
-        userId: agentId,
-        message: `📦 You have been assigned a new delivery: ${delivery.pickupAddress} → ${delivery.deliveryAddress}`,
-        type: 'assignment',
-        deliveryId: delivery._id
-      });
-      await notification.save();
-    } catch (notificationErr) {
-      console.error('Failed to create agent notification:', notificationErr);
-    }
-
-    // Notify user (email)
-    const subject = '📦 Delivery Assigned';
-    const message = `Hello ${delivery.userId.name},\n\nYour delivery (Tracking ID: ${delivery.trackingId}) has been assigned to our agent **${agent.name}**.\nThey will be reaching you soon to pick up the parcel.\n\nThanks for choosing our service!\n\n- Team`;
-
-    try {
-      await sendEmail(delivery.userId.email, subject, message);
-    } catch (emailErr) {
-      console.error(`❌ Failed to send email to user:`, emailErr.message);
-    }
-
-    res.status(200).json({ message: '✅ Delivery assigned and user notified' });
-
-  } catch (err) {
-    console.error('❌ Error in assigning delivery:', err.message);
-    res.status(500).json({ error: 'Failed to assign delivery' });
-  }
-});
-
-// ✅ FIXED: Agent claims delivery with better error handling
 router.patch('/claim/:id', authorizeRoles('agent'), async (req, res) => {
-  try {
-    const { agentId } = req.body;
-    const requestingAgentId = req.user._id.toString();
-
-    // Verify the agent is claiming for themselves
-    if (agentId && agentId !== requestingAgentId) {
-      return res.status(403).json({ error: 'You can only claim deliveries for yourself' });
-    }
-
-    const delivery = await Delivery.findById(req.params.id).populate('userId', 'name email');
-    
-    if (!delivery) {
-      return res.status(404).json({ error: 'Delivery not found' });
-    }
-    
-    if (delivery.assignedAgent) {
-      return res.status(409).json({ error: 'Delivery already claimed by another agent' });
-    }
-
-    if (!['pending', 'created'].includes(delivery.status)) {
-      return res.status(400).json({ error: 'Delivery is not available for claiming' });
-    }
-
-    // Claim the delivery
-    delivery.assignedAgent = requestingAgentId;
-    delivery.status = 'assigned';
-    delivery.assignedAt = new Date();
-    delivery.statusUpdates.push({ 
-      status: 'assigned', 
-      timestamp: new Date(),
-      updatedBy: requestingAgentId
-    });
-    await delivery.save();
-
-    // Create notifications with error handling
-    try {
-      const agentNotification = new Notification({
-        userId: requestingAgentId,
-        message: `✅ You successfully claimed delivery: ${delivery.pickupAddress} → ${delivery.deliveryAddress}`,
-        type: 'assignment',
-        deliveryId: delivery._id
-      });
-      await agentNotification.save();
-
-      // Notify user about assignment
-      const userNotification = new Notification({
-        userId: delivery.userId._id,
-        message: `📦 Your delivery has been assigned to an agent and will be picked up soon.`,
-        type: 'assignment',
-        deliveryId: delivery._id
-      });
-      await userNotification.save();
-    } catch (notificationErr) {
-      console.error('Failed to create notifications:', notificationErr);
-      // Don't fail the main request if notifications fail
-    }
-
-    res.status(200).json({ 
-      message: '✅ Delivery successfully claimed',
-      delivery: {
-        _id: delivery._id,
-        trackingId: delivery.trackingId,
-        status: delivery.status,
-        assignedAgent: requestingAgentId
-      }
-    });
-  } catch (err) {
-    console.error('❌ Error in claiming delivery:', err.message);
-    res.status(500).json({ error: 'Failed to claim delivery' });
-  }
+  const d = await assign(req.params.id, req.user, req.user);
+  res.json({ message: 'Delivery claimed', trackingId: d.trackingId });
 });
 
-// ✅ FIXED: Update delivery status with enhanced error handling
-router.patch('/update-status/:deliveryId', authorizeRoles('admin', 'agent'), async (req, res) => {
-  try {
-    const { deliveryId } = req.params;
-    const { newStatus, agentId, timestamp } = req.body;
-
-    console.log('📝 Update status request:', deliveryId, newStatus);
-
-    // Validate required fields
-    if (!newStatus) {
-      return res.status(400).json({ error: 'New status is required' });
-    }
-
-    if (!mongoose.Types.ObjectId.isValid(deliveryId)) {
-      return res.status(400).json({ error: 'Invalid delivery ID' });
-    }
-
-    // Find the delivery
-    const delivery = await Delivery.findById(deliveryId).populate('userId', 'name email');
-    
-    if (!delivery) {
-      return res.status(404).json({ error: 'Delivery not found' });
-    }
-
-    console.log('📦 Found delivery:', delivery._id, 'Current status:', delivery.status);
-
-    // Validate agent authorization
-    if (req.user.role === 'agent') {
-      if (!delivery.assignedAgent || delivery.assignedAgent.toString() !== req.user._id.toString()) {
-        return res.status(403).json({ error: 'You can only update deliveries assigned to you' });
-      }
-    }
-
-    // Validate status transition
-    const validStatuses = ['pending', 'created', 'assigned', 'picked_up', 'in_transit', 'delivered', 'cancelled'];
-    if (!validStatuses.includes(newStatus)) {
-      return res.status(400).json({ error: 'Invalid status' });
-    }
-
-    // Update the delivery
-    delivery.status = newStatus;
-    delivery.updatedAt = timestamp || new Date();
-    
-    // Add to status history
-    delivery.statusUpdates.push({
-      status: newStatus,
-      timestamp: timestamp || new Date(),
-      updatedBy: req.user._id
-    });
-
-    await delivery.save();
-    
-    console.log('✅ Status updated successfully to:', newStatus);
-
-    // Create notifications with error handling
-    try {
-      const userNotification = new Notification({
-        userId: delivery.userId._id,
-        message: `📊 Your delivery status has been updated to: ${newStatus.replace('_', ' ')}`,
-        type: 'status_update',
-        deliveryId: delivery._id
-      });
-      await userNotification.save();
-
-      // Send email notification
-      const subject = `📦 Delivery Status Update: ${newStatus.replace('_', ' ').toUpperCase()}`;
-      const emailMessage = `Hello ${delivery.userId.name},\n\nYour delivery (Tracking ID: ${delivery.trackingId}) status has been updated to: ${newStatus.replace('_', ' ').toUpperCase()}.\n\nYou can track your delivery for more information.`;
-
-      await sendEmail(delivery.userId.email, subject, emailMessage);
-    } catch (notificationErr) {
-      console.error('Failed to send notification/email:', notificationErr);
-      // Don't fail the main request if notification fails
-    }
-
-    res.status(200).json({ 
-      message: `✅ Status updated to ${newStatus}`,
-      delivery: {
-        _id: delivery._id,
-        status: delivery.status,
-        updatedAt: delivery.updatedAt
-      }
-    });
-
-  } catch (error) {
-    console.error('❌ Error updating delivery status:', error);
-    res.status(500).json({ 
-      error: 'Failed to update delivery status',
-      details: error.message 
-    });
+router.patch(
+  '/update-status/:deliveryId',
+  authorizeRoles('admin', 'agent'),
+  body(z.object({ newStatus: z.enum(STATUSES), notes: text(300).optional() })),
+  async (req, res) => {
+    const d = await changeStatus(req.params.deliveryId, req.body.newStatus, req.user, req.body.notes);
+    res.json({ message: 'Status updated', status: d.status });
   }
-});
+);
 
-// Complete delivery (agents and admin)
-router.patch('/complete/:id', authorizeRoles('admin', 'agent'), async (req, res) => {
-  try {
-    const delivery = await Delivery.findById(req.params.id).populate('userId', 'name email');
-    if (!delivery) return res.status(404).json({ error: 'Delivery not found' });
-
-    // Agents can only complete deliveries assigned to them
-    if (req.user.role === 'agent' && delivery.assignedAgent?.toString() !== req.user._id.toString()) {
-      return res.status(403).json({ error: 'You can only complete your assigned deliveries' });
-    }
-
-    delivery.status = 'delivered';
-    delivery.statusUpdates.push({ 
-      status: 'delivered', 
-      timestamp: new Date(),
-      updatedBy: req.user._id 
-    });
-    await delivery.save();
-
-    // Notify user
-    const subject = '📦 Delivery Completed';
-    const message = `Hello ${delivery.userId.name},\n\nYour delivery (Tracking ID: ${delivery.trackingId}) has been successfully delivered!\n\nThank you for choosing our service.`;
-
-    try {
-      await sendEmail(delivery.userId.email, subject, message);
-    } catch (emailErr) {
-      console.error(`❌ Failed to send completion email:`, emailErr.message);
-    }
-
-    res.status(200).json({ message: '✅ Delivery marked as delivered' });
-  } catch (err) {
-    console.error('❌ Error completing delivery:', err.message);
-    res.status(500).json({ error: 'Server error' });
+router.patch(
+  '/cancel/:id',
+  authorizeRoles('user', 'admin'),
+  body(z.object({ reason: text(300).optional() })),
+  async (req, res) => {
+    await cancel(req.params.id, req.user, req.body.reason);
+    res.json({ message: 'Delivery cancelled' });
   }
-});
+);
 
-// Cancel delivery (admin and users)
-router.patch('/cancel/:id', async (req, res) => {
-  try {
-    const { cancelledBy } = req.body;
-
-    if (!cancelledBy || !['user', 'admin'].includes(cancelledBy)) {
-      return res.status(400).json({ error: 'Invalid cancelledBy value (should be user or admin)' });
-    }
-
-    const delivery = await Delivery.findById(req.params.id).populate('userId', 'email');
-    if (!delivery) return res.status(404).json({ error: 'Delivery not found' });
-
-    // Users can only cancel their own deliveries
-    if (req.user.role === 'user' && delivery.userId._id.toString() !== req.user._id.toString()) {
-      return res.status(403).json({ error: 'You can only cancel your own deliveries' });
-    }
-
-    if (delivery.status === 'cancelled' || delivery.status === 'delivered') {
-      return res.status(400).json({ error: 'Cannot cancel a delivered or already cancelled order' });
-    }
-
-    delivery.status = 'cancelled';
-    delivery.statusUpdates.push({ 
-      status: 'cancelled', 
-      timestamp: new Date(), 
-      cancelledBy,
-      updatedBy: req.user._id 
-    });
-    await delivery.save();
-
-    // Notify agent with error handling
-    if (delivery.assignedAgent) {
-      try {
-        const notifyAgent = new Notification({
-          userId: delivery.assignedAgent,
-          message: `⚠️ Delivery has been cancelled: ${delivery.pickupAddress} → ${delivery.deliveryAddress}`,
-          type: 'cancellation',
-          deliveryId: delivery._id
-        });
-        await notifyAgent.save();
-      } catch (notificationErr) {
-        console.error('Failed to notify agent about cancellation:', notificationErr);
-      }
-    }
-
-    if (delivery.userId?.email) {
-      const subject = '⚠️ Delivery Cancelled';
-      const message = `Your delivery (Tracking ID: ${delivery.trackingId}) was cancelled by the ${cancelledBy}.\n\nIf you have questions, please reach out to our support team.`;
-      
-      try {
-        await sendEmail(delivery.userId.email, subject, message);
-      } catch (emailErr) {
-        console.error('Failed to send cancellation email:', emailErr);
-      }
-    }
-
-    res.status(200).json({ message: `✅ Delivery cancelled by ${cancelledBy}` });
-  } catch (err) {
-    console.error('❌ Error cancelling delivery:', err);
-    res.status(500).json({ error: 'Server error' });
-  }
-});
-
-// Delete delivery (admin only)
 router.delete('/admin-delete/:id', authorizeRoles('admin'), async (req, res) => {
-  try {
-    const delivery = await Delivery.findById(req.params.id).populate('userId', 'email');
-    if (!delivery) return res.status(404).json({ error: 'Delivery not found' });
-
-    const trackingId = delivery.trackingId || '[No Tracking ID]';
-    const email = delivery.userId?.email;
-
-    await Delivery.deleteOne({ _id: req.params.id });
-
-    if (email) {
-      const subject = '❌ Delivery Cancelled by Admin';
-      const message = `Your delivery (${trackingId}) has been cancelled by the admin.\n\nIf you believe this was a mistake or need help, please contact support.`;
-      
-      try {
-        await sendEmail(email, subject, message);
-      } catch (emailErr) {
-        console.error('Failed to send deletion email:', emailErr);
-      }
-    }
-
-    res.status(200).json({ message: '✅ Delivery deleted and user notified' });
-  } catch (err) {
-    console.error('❌ Error deleting delivery by admin:', err.message);
-    res.status(500).json({ error: 'Server error' });
-  }
+  const d = await Delivery.findByIdAndDelete(req.params.id);
+  if (!d) return res.status(404).json({ error: 'Delivery not found' });
+  console.log(`audit: admin ${req.user._id} deleted delivery ${d.trackingId}`);
+  await notify(d.userId, `Your delivery ${d.trackingId} was removed by our team`, { type: 'cancellation', priority: 'high' });
+  await notify(d.assignedAgent, `Delivery ${d.trackingId} was removed`, { type: 'cancellation', priority: 'high' });
+  res.json({ message: 'Delivery deleted' });
 });
 
 module.exports = router;

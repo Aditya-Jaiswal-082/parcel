@@ -6,17 +6,26 @@
  * filters.
  */
 
-module.exports = function removeUnusedArrayFilters(update, arrayFilters) {
+module.exports = function removeUnusedArrayFilters(update, options) {
+  const arrayFilters = options?.arrayFilters;
+  if (!Array.isArray(arrayFilters)) {
+    return;
+  }
+
   const updateKeys = Object.keys(update).
     map(key => Object.keys(update[key])).
     reduce((cur, arr) => cur.concat(arr), []);
-  return arrayFilters.filter(obj => {
+  options.arrayFilters = options.arrayFilters.filter(obj => {
     return _checkSingleFilterKey(obj, updateKeys);
   });
 };
 
 function _checkSingleFilterKey(arrayFilter, updateKeys) {
   const firstKey = Object.keys(arrayFilter)[0];
+  // Keep empty filters so MongoDB reports the error
+  if (firstKey == null) {
+    return true;
+  }
 
   if (firstKey === '$and' || firstKey === '$or') {
     if (!Array.isArray(arrayFilter[firstKey])) {
