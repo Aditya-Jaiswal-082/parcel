@@ -38,7 +38,7 @@
       "dest": "/index.html"
     },
     {
-      "src": "/(about|help|items|track|terms|privacy)/?",
+      "src": "/(about|areas|for-sellers|help|how-it-works|items|prices|privacy|terms|track)/?",
       "dest": "/$1/index.html"
     },
     {

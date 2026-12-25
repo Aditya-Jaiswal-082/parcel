@@ -5,12 +5,12 @@ import { api } from '../lib/api';
 import { homeFor, useAuth } from '../lib/auth';
 import { useSite } from '../lib/site';
 import { useData } from '../lib/useData';
-import { OWNER } from '../lib/seo';
+import { FAQ } from '../lib/seo';
+import Faq from '../ui/Faq';
 import { money } from '../lib/format';
 import { MessageCircle } from 'lucide-react';
 import { whatsapp } from '../ui/Share';
 import { Button, Field, Notice } from '../ui/bits';
-import { Logo } from '../ui/Nav';
 import Pincode from '../ui/Pincode';
 import Scene3D from '../ui/Scene3D';
 
@@ -25,6 +25,8 @@ function TrackForm() {
   );
 }
 
+const ASKED = ['What is Parcel Swift?', 'How much does it cost?', 'How do I pay?', 'What if my parcel is lost or damaged?', 'What if nobody is there to receive it?'];
+
 const STORY = [
   ['Book it at home', 'Enter two addresses and what is in the box. You see the price before you agree to anything.'],
   ['An agent comes to your door', 'They collect the parcel and you pay them in cash. No need to find a counter or join a queue.'],
@@ -34,6 +36,8 @@ const STORY = [
 
 function Prices({ send }) {
   const { data: rates, error, reload } = useData('/delivery/rates');
+  // This page loads after the address changes, so the browser can't jump to /#prices by itself
+  useEffect(() => { if (window.location.hash === '#prices') document.getElementById('prices')?.scrollIntoView(); }, []);
   const { site, areaOf } = useSite();
   const [trip, setTrip] = useState({ from: '390007', to: '390019', packageWeight: '0-1', express: false });
   const [guide, setGuide] = useState(null);
@@ -153,8 +157,8 @@ export default function Home() {
         </div>
         <div className="story-text wrap">
           <div className="hero">
-            <h1>Parcels, carried door to door</h1>
-            <p>We collect from your home and deliver to theirs, across Vadodara.</p>
+            <h1>Parcel delivery in Vadodara, door to door</h1>
+            <p>We collect from your home and deliver to theirs.</p>
             <Link className="btn btn-primary btn-big" to={send}>{user?.role === 'agent' ? 'Find jobs' : 'Send a parcel'}</Link>
             {site && !site.bookingsOpen && <Notice kind="warn">{site.closedMessage}</Notice>}
             <TrackForm />
@@ -164,19 +168,11 @@ export default function Home() {
       </section>
       <Prices send={send} />
       <Places />
-      <footer className="footer">
-        <div className="wrap">
-          <div className="footer-brand"><Logo /><p>Vadodara, Gujarat</p><p>© {new Date().getFullYear()} {OWNER.name}. All rights reserved.</p></div>
-          {(site?.supportPhone || site?.supportEmail) && (
-            <p>
-              {site.supportPhone && <><a href={`tel:${site.supportPhone.replace(/[^\d+]/g, '')}`}>{site.supportPhone}</a><br /></>}
-              {site.supportEmail && <a href={`mailto:${site.supportEmail}`}>{site.supportEmail}</a>}
-            </p>
-          )}
-          <p><Link to="/track">Track a parcel</Link><br /><Link to="/help">Help</Link><br /><Link to="/items">What you can send</Link></p>
-          <p><Link to="/about">About</Link><br /><Link to="/terms">Terms</Link><br /><Link to="/privacy">Privacy</Link></p>
-        </div>
-      </footer>
+      <section className="wrap home-faq">
+        <h2>Common questions</h2>
+        <Faq items={FAQ.filter(([q]) => ASKED.includes(q))} />
+        <p><Link to="/help">All questions</Link></p>
+      </section>
     </main>
   );
 }

@@ -97,7 +97,7 @@ input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border: 5px sol
 .nav a:not(.btn) { text-decoration: none; }
 .logo { display: inline-flex; align-items: center; gap: 8px; color: var(--teal); font-size: 1.12rem; font-style: italic; font-weight: 800; letter-spacing: .01em; text-transform: uppercase; white-space: nowrap; }
 .nav-links { display: flex; flex: 1; gap: 22px; }
-.nav-links a { padding: 8px 0; box-shadow: inset 0 0 0 transparent; transition: box-shadow .2s var(--ease); }
+.nav-links a { padding: 8px 0; white-space: nowrap; box-shadow: inset 0 0 0 transparent; transition: box-shadow .2s var(--ease); }
 .nav-links a:hover { box-shadow: inset 0 -2px 0 var(--ink); }
 .nav-links a.active { font-weight: 600; box-shadow: inset 0 -3px 0 var(--sea); }
 .is-home .nav-links a.active { box-shadow: inset 0 -3px 0 var(--ink); }
@@ -148,7 +148,8 @@ input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border: 5px sol
 .rates th, .rates td { padding: 10px 0; }
 .rates td { font-weight: 600; }
 .footer { background: var(--teal); color: #fff; }
-.footer-brand { display: grid; gap: 10px; }
+.footer-brand { display: grid; gap: 8px; justify-items: start; }
+.footer a { text-decoration-color: rgb(255 255 255 / 45%); }
 .footer .logo { color: #fff; }
 .footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 24px 60px; padding-block: 44px; line-height: 1.8; }
 
@@ -355,6 +356,20 @@ code { padding: 1px 6px; border-radius: 4px; background: var(--mist); font-size:
 .sum-total .btn { margin-top: 20px; }
 .sum-total span { max-width: 20em; }
 
+/* Public information pages */
+.home-faq { display: grid; gap: 26px; padding-block: 88px; }
+.home-faq h2 { font-size: clamp(2.1rem, 4.6vw, 3.4rem); font-weight: 550; }
+.how { display: grid; gap: 26px; counter-reset: step; }
+.how li { position: relative; padding-left: 58px; counter-increment: step; }
+.how li::before { content: counter(step); position: absolute; left: 0; top: 0; display: grid; place-items: center; width: 38px; height: 38px; border: 2px solid var(--teal); border-radius: 50%; font-weight: 650; }
+.how li:not(:last-child)::after { content: ''; position: absolute; left: 18px; top: 38px; bottom: -26px; width: 2px; background: #b3c5c8; }
+.how h2 { padding-top: 7px; font-size: 1.3rem; }
+.how p { max-width: 38em; margin-top: 6px; }
+.prose ul { display: grid; gap: 8px; margin-top: 10px; padding-left: 20px; list-style: disc; }
+.items ul { padding-left: 0; list-style: none; }
+.area-check { max-width: 480px; }
+.area-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px 32px; }
+
 /* Help, terms and privacy */
 .faq details { border-bottom: 1px solid #a9c3c8; }
 .faq details:first-child { border-top: 1px solid #a9c3c8; }
@@ -537,6 +552,7 @@ td select { width: auto; min-height: 40px; }
 
 @media (min-width: 900px) { .auth { grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); } }
 @media (max-width: 940px) {
+  .nav-row, .nav-links { gap: 12px; }
   .admin { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .admin-nav { position: static; display: flex; gap: 4px; margin-inline: -24px; padding: 14px 24px 0; overflow-x: auto; scrollbar-width: none; }
   .admin-nav a { gap: 8px; white-space: nowrap; }
@@ -577,6 +593,16 @@ td select { width: auto; min-height: 40px; }
   .nav-links .only-mobile { display: block; }
 }
 @media (max-width: 600px) {
+  .home-faq { padding-block: 56px; }
+  .footer .wrap { display: grid; grid-template-columns: 1fr 1fr; gap: 28px 20px; }
+  .footer-brand { grid-column: 1 / -1; }
+  .table-card .price-table { display: table; }
+  .table-card .price-table thead { display: table-header-group; }
+  .table-card .price-table tbody { display: table-row-group; }
+  .table-card .price-table tr { display: table-row; }
+  .table-card .price-table :is(th, td) { padding: 11px 14px 11px 0; }
+  .table-card .price-table .num { text-align: right; }
+  .table-card .price-table .num:last-child { padding-right: 0; }
   body { font-size: 16px; }
   input:not([type=checkbox], [type=range]), select, textarea { font-size: 16px; } /* smaller text makes iPhones zoom in */
   .page { gap: 22px; padding-block: 24px 48px; }

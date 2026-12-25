@@ -7,19 +7,30 @@ import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const out = join(here, 'build');
-const { FAQ, OWNER, PAGES, SITE, render, structuredData } = await import('./.prerender/prerender.js');
+const { BING_CODE, FAQ, HOW, OWNER, PAGES, SITE, render, structuredData } = await import('./.prerender/prerender.js');
 
-// The areas come from the live server. If it can't be reached, use the starter list.
+// Areas and prices come from the live server. If it can't be reached, areas come from the starter
+// list and prices are left out, because a wrong price in search results is worse than none.
 async function loadSite() {
-  const api = JSON.parse(readFileSync(join(here, 'vercel.json'))).routes.find((r) => r.dest?.startsWith('https://')).dest.replace('$1', 'site');
+  const live = JSON.parse(readFileSync(join(here, 'vercel.json'))).routes.find((r) => r.dest?.startsWith('https://')).dest.replace('/$1', '');
+  const api = process.env.PRERENDER_API || live;
+  const get = async (path) => {
+    const res = await fetch(api + path, { signal: AbortSignal.timeout(75000) });
+    if (!res.ok) throw new Error(`${path} answered ${res.status}`);
+    return res.json();
+  };
   try {
-    const res = await fetch(api, { signal: AbortSignal.timeout(75000) });
-    const site = await res.json();
-    if (Array.isArray(site.areas) && site.areas.length) return { ...site, bookingsOpen: true };
-  } catch { /* use the starter list */ }
+    const site = await get('/site');
+    if (!site.areas?.length) throw new Error('No areas');
+    let prices;
+    try {
+      const { examples = [], ...rates } = await get('/delivery/rates');
+      prices = { rates, examples };
+    } catch (err) { console.log(`Prices left out of the pages: ${err.message}`); }
+    return { ...site, bookingsOpen: true, prices };
+  } catch (err) { console.log(`The live server did not answer (${err.message}), so pages use the starter areas and no prices.`); }
   const file = join(here, '../server/data/service-areas.json');
   if (!existsSync(file)) return null;
-  console.log('The live server did not answer, so pages are written with the starter areas.');
   return { bookingsOpen: true, bookingDaysAhead: 30, areas: JSON.parse(readFileSync(file)).map(({ pincode, name, city, status }) => ({ pincode, name, city, status })) };
 }
 
@@ -31,11 +42,19 @@ const strip = (html) => html.replace(/<title>.*?<\/title>\s*/s, '').replace(/<me
 // Everything private (logins, dashboards) uses this empty page, which search engines are told to skip
 writeFileSync(join(out, 'app.html'), shell.replace('</head>', '  <meta name="robots" content="noindex" />\n  </head>'));
 
+// Search results cut off long titles and descriptions, and repeated ones compete with each other
+const texts = Object.values(PAGES);
+for (const [title, description] of texts) {
+  if (title.length > 62 || description.length > 160) throw new Error(`Too long for search results: ${title} (${title.length}, ${description.length})`);
+  if (texts.filter((t) => t[0] === title || t[1] === description).length > 1) throw new Error(`Used twice: ${title}`);
+}
+
 for (const [path, [title, description]] of Object.entries(PAGES)) {
   const url = SITE + (path === '/' ? '/' : path);
   const head = `<title>${esc(title)}</title>
     <meta name="description" content="${esc(description)}" />
     <meta name="author" content="${OWNER.name}" />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />${BING_CODE ? `\n    <meta name="msvalidate.01" content="${esc(BING_CODE)}" />` : ''}
     <link rel="canonical" href="${url}" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Parcel Swift" />
@@ -43,8 +62,14 @@ for (const [path, [title, description]] of Object.entries(PAGES)) {
     <meta property="og:description" content="${esc(description)}" />
     <meta property="og:url" content="${url}" />
     <meta property="og:image" content="${SITE}/og.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Parcel Swift, parcel delivery in Vadodara" />
     <meta property="og:locale" content="en_IN" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="${esc(title)}" />
+    <meta name="twitter:description" content="${esc(description)}" />
+    <meta name="twitter:image" content="${SITE}/og.jpg" />
     <script type="application/ld+json">${JSON.stringify(structuredData(path, site)).replace(/</g, '\\u003c')}</script>
   </head>`;
   const body = await render(path, site);
@@ -55,8 +80,7 @@ for (const [path, [title, description]] of Object.entries(PAGES)) {
   writeFileSync(join(dir, 'index.html'), html);
 }
 
-const today = new Date().toISOString().slice(0, 10);
-writeFileSync(join(out, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${Object.keys(PAGES).map((p) => `  <url><loc>${SITE}${p}</loc><lastmod>${today}</lastmod></url>`).join('\n')}\n</urlset>\n`);
+writeFileSync(join(out, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${Object.keys(PAGES).map((p) => `  <url><loc>${SITE}${p}</loc></url>`).join('\n')}\n</urlset>\n`);
 
 const bots = ['Googlebot', 'Google-Extended', 'Bingbot', 'OAI-SearchBot', 'ChatGPT-User', 'GPTBot', 'ClaudeBot', 'Claude-User', 'Claude-SearchBot', 'PerplexityBot', 'Perplexity-User', 'Applebot', 'Applebot-Extended', 'Meta-ExternalAgent', 'Amazonbot', 'CCBot'];
 writeFileSync(join(out, 'robots.txt'), `# Search engines and AI assistants are welcome on the public pages.\n${[...bots, '*'].map((b) => `User-agent: ${b}`).join('\n')}\nAllow: /\nDisallow: /api/\n\nSitemap: ${SITE}/sitemap.xml\n`);
@@ -74,6 +98,10 @@ Payment: UPI, cash at pickup, or prepaid drops
 
 ${Object.entries(PAGES).map(([p, [t, d]]) => `- [${t}](${SITE}${p}): ${d}`).join('\n')}
 
+## How it works
+
+${HOW.map(([t, d], i) => `${i + 1}. ${t}: ${d}`).join('\n')}
+${site?.prices ? `\n## Prices\n\n- ₹${site.prices.rates.base} plus ₹${site.prices.rates.perKm} for each kilometre, up to 1 kg\n${site.prices.examples.map((e) => `- ${e.from} to ${e.to}, about ${e.km} km: ₹${e.total}`).join('\n')}\n` : ''}
 ## Common questions
 
 ${FAQ.map(([q, a]) => `### ${q}\n\n${a}`).join('\n\n')}

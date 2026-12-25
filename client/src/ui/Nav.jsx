@@ -94,6 +94,7 @@ export default function Nav() {
       <div className="wrap nav-row">
         <Link to="/" aria-label="Parcel Swift home"><Logo /></Link>
         <nav id="nav-links" className={`nav-links ${open ? 'is-open' : ''}`} aria-label="Main">
+          {!user && [['/how-it-works', 'How it works'], ['/prices', 'Prices'], ['/areas', 'Areas'], ['/for-sellers', 'For sellers']].map(([to, label]) => <NavLink key={to} to={to}>{label}</NavLink>)}
           {links.map(([to, label]) => <NavLink key={to} to={to}>{label}</NavLink>)}
           {inside && user.role === 'admin' && ADMIN_LINKS.slice(1).map(([to, label]) => <NavLink key={to} to={to} className="only-mobile">{label}</NavLink>)}
           {inside && user.role === 'user' && <NavLink to="/claims" className="only-mobile">Claims</NavLink>}

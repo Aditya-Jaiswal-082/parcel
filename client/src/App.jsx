@@ -5,6 +5,7 @@ import { SiteProvider } from './lib/site';
 import { AuthProvider, homeFor, Only, useAuth } from './lib/auth';
 import { FeedbackProvider } from './ui/feedback';
 import { Empty, Loading, Page } from './ui/bits';
+import Footer from './ui/Footer';
 import Nav from './ui/Nav';
 import { Outdated, Safety } from './ui/Safety';
 import Home from './pages/Home';
@@ -20,6 +21,10 @@ const AgentDeliveries = lazy(() => import('./pages/AgentDeliveries'));
 const Notifications = lazy(() => import('./pages/Notifications'));
 const Help = lazy(() => import('./pages/Help'));
 const About = lazy(() => import('./pages/About'));
+const HowItWorks = lazy(() => import('./pages/HowItWorks'));
+const PriceList = lazy(() => import('./pages/PriceList'));
+const AreaList = lazy(() => import('./pages/AreaList'));
+const ForSellers = lazy(() => import('./pages/ForSellers'));
 const Items = lazy(() => import('./pages/Items'));
 const Prepaid = lazy(() => import('./pages/Prepaid'));
 const Claims = lazy(() => import('./pages/Claims'));
@@ -50,7 +55,7 @@ function Dashboard() {
 
 function ScrollToTop() {
   const { pathname } = useLocation();
-  useEffect(() => { window.scrollTo(0, 0); }, [pathname]);
+  useEffect(() => { if (!window.location.hash) window.scrollTo(0, 0); }, [pathname]);
   return null;
 }
 
@@ -91,6 +96,10 @@ export default function App({ Router = BrowserRouter, site, ...router }) {
               <Route path="/track/:id?" element={<Track />} />
               <Route path="/help" element={<Help />} />
               <Route path="/about" element={<About />} />
+              <Route path="/how-it-works" element={<HowItWorks />} />
+              <Route path="/prices" element={<PriceList />} />
+              <Route path="/areas" element={<AreaList />} />
+              <Route path="/for-sellers" element={<ForSellers />} />
               <Route path="/items" element={<Items />} />
               <Route path="/terms" element={<Terms />} />
               <Route path="/privacy" element={<Privacy />} />
@@ -130,6 +139,7 @@ export default function App({ Router = BrowserRouter, site, ...router }) {
               <Route path="/agentmonitor" element={<Navigate to="/admin/agents" replace />} />
               <Route path="*" element={<NotFound />} />
             </Routes>
+            <Footer />
           </Suspense>
           </Guarded>
         </FeedbackProvider>

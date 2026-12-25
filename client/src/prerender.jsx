@@ -4,7 +4,7 @@ import { prerenderToNodeStream } from 'react-dom/static';
 import { StaticRouter } from 'react-router-dom';
 import App from './App';
 
-export { FAQ, OWNER, PAGES, SITE, structuredData } from './lib/seo';
+export { BING_CODE, FAQ, HOW, OWNER, PAGES, SITE, structuredData } from './lib/seo';
 
 export async function render(path, site) {
   const { prelude } = await prerenderToNodeStream(<App Router={StaticRouter} location={path} site={site} />);

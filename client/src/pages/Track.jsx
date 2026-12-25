@@ -38,7 +38,7 @@ export default function Track() {
   const [value, setValue] = useState(id);
   const navigate = useNavigate();
   return (
-    <Page title="Track a parcel">
+    <Page title="Track a parcel" intro="Enter the tracking ID, which starts with TRK. It is in the link the sender shared, and in the sender's order history.">
       <form className="inline-form track-form" onSubmit={(e) => { e.preventDefault(); if (value.trim()) navigate(`/track/${encodeURIComponent(value.trim())}`); }}>
         <Field label="Tracking ID" placeholder="TRK-" value={value} maxLength={40} required autoComplete="off" onChange={(e) => setValue(e.target.value)} />
         <Button type="submit">Track</Button>

@@ -8,6 +8,7 @@ import { useData } from '../lib/useData';
 import { FAQ } from '../lib/seo';
 import { dayTime } from '../lib/format';
 import { Button, Field, Page } from '../ui/bits';
+import Faq from '../ui/Faq';
 import { whatsapp } from '../ui/Share';
 import { useFeedback } from '../ui/feedback';
 
@@ -85,9 +86,7 @@ export default function Help() {
   const { site } = useSite();
   return (
     <Page title="Help" narrow>
-      <div className="faq">
-        {FAQ.map(([q, a]) => <details key={q}><summary>{q}</summary><p>{a}</p></details>)}
-      </div>
+      <Faq items={FAQ} />
       <div className="row">
         <Link className="btn btn-quiet" to="/claims">Claim for loss or damage</Link>
         <Link className="btn btn-quiet" to="/items">What you can send</Link>

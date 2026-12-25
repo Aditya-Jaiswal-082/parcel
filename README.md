@@ -129,11 +129,13 @@ The database is wiped, so its name must contain "test".
 
 Changing `JWT_SECRET` logs everyone out and makes saved authenticator secrets unreadable, so run `reset-two-step` for each admin afterwards.
 
-Payment is cash at pickup only.
-
 ## Search engines and AI assistants
 
 The build writes the public pages as plain HTML, so crawlers that don't run JavaScript can read them. It also writes `robots.txt`, `sitemap.xml`, `llms.txt` and the structured data. The words, the owner's details and the site address are in `client/src/lib/seo.js`. If the site moves to its own domain, change `SITE` there and `FRONTEND_URL` on Render. The page text must stay true: the same facts are given to search engines.
+
+The build reads areas and prices from the live server, so redeploy the website after you change prices. A new public page goes in `PAGES` in `seo.js`, in `App.jsx`, and in the list of pages in `client/vercel.json`.
+
+[LISTINGS.md](LISTINGS.md) has the steps to do outside the code: Search Console, Bing, Google Business Profile and other listings.
 
 ## Licence
 

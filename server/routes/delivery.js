@@ -47,7 +47,20 @@ router.get('/track/:trackingId', limits.trackLimiter, async (req, res) => {
   });
 });
 
-router.get('/rates', async (req, res) => res.json(publicRates((await getSettings()).rates)));
+// The price list, with a few real trips worked out so people can see what to expect
+const TRIPS = [['390007', '390020'], ['390007', '390018'], ['390002', '390011'], ['390001', '390010'], ['390007', '390019']];
+router.get('/rates', async (req, res) => {
+  const { rates } = await getSettings();
+  const examples = await Promise.all(TRIPS.map(async ([from, to]) => {
+    // A trip is left out if the admin has closed either area
+    const ends = await Promise.all([requireLive(from, 'from'), requireLive(to, 'to')]).catch(() => null);
+    if (!ends) return null;
+    const km = byPincode(...ends);
+    const [a, b] = ends.map((area) => area.name.split(',')[0]);
+    return { from: a, to: b, km, total: priceFor({ packageWeight: '0-1' }, km, rates).total };
+  }));
+  res.json({ ...publicRates(rates), examples: examples.filter(Boolean).sort((a, b) => a.km - b.km) });
+});
 
 // A guide price for the home page. Both ends must be places we serve.
 const rough = z.object({ from: pincode, to: pincode, packageWeight: z.enum(['0-1', '1-3', '3-5', '5-10', '10+']), express: z.boolean() });
