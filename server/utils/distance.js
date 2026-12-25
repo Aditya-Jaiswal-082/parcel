@@ -1,60 +1,44 @@
+// Copyright (c) 2026 Aditya Jaiswal. All rights reserved. See LICENSE.
 const config = require('../config');
+const { getSettings } = require('./settings');
+const { straightKm } = require('./areas');
 
 const cache = new Map();
 const TTL = 60 * 60 * 1000;
 
-class DistanceError extends Error {
-  constructor(status, publicMessage) {
-    super(publicMessage);
-    Object.assign(this, { status, publicMessage, expose: true });
-  }
-}
+// Works without any outside service: the distance between the two pincodes, with an
+// allowance for real roads. Trips inside one pincode count as 2 km.
+const byPincode = (a, b) => Math.round(Math.max(2, straightKm(a, b) * 1.35) * 10) / 10;
 
-// Distance is measured between the written addresses, not coordinates sent by the
-// browser, so an order can't be priced for one place and delivered to another.
-async function drivingKm(from, to) {
-  if (!config.mapsKey) {
-    if (config.isProd) throw new DistanceError(503, "We can't work out prices right now. Try again later.");
-    return 5; // development without a Google key
-  }
-
-  const key = JSON.stringify([from, to]);
-  const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < TTL) return hit.km;
-
+async function byGoogle(from, to) {
   // "|" separates multiple addresses in this API, and each one is billed
   const clean = (address) => address.replace(/\|/g, ' ');
-  const params = new URLSearchParams({
-    origins: clean(from),
-    destinations: clean(to),
-    units: 'metric',
-    region: 'in',
-    key: config.mapsKey,
-  });
-
-  let data;
-  try {
-    const res = await fetch(`https://maps.googleapis.com/maps/api/distancematrix/json?${params}`, {
-      signal: AbortSignal.timeout(8000),
-    });
-    data = await res.json();
-  } catch (err) {
-    console.error('Distance Matrix request failed:', err.name);
-    throw new DistanceError(502, "We can't work out the distance right now. Try again.");
-  }
-  if (data.status !== 'OK') {
-    console.error('Distance Matrix error:', data.status, data.error_message);
-    throw new DistanceError(502, "We can't work out the distance right now. Try again.");
-  }
+  const params = new URLSearchParams({ origins: clean(from), destinations: clean(to), units: 'metric', region: 'in', key: config.mapsKey });
+  const res = await fetch(`https://maps.googleapis.com/maps/api/distancematrix/json?${params}`, { signal: AbortSignal.timeout(6000) });
+  const data = await res.json();
   const element = data.rows?.[0]?.elements?.[0];
-  if (element?.status !== 'OK') {
-    throw new DistanceError(422, "We couldn't find a road route between these addresses. Check them and try again.");
-  }
+  if (data.status !== 'OK' || element?.status !== 'OK') throw new Error(data.status !== 'OK' ? data.status : element?.status);
+  return Math.round(element.distance.value / 100) / 10;
+}
 
-  const km = element.distance.value / 1000;
+// from and to: { address, area }. Google gives the exact road distance when a key is set.
+// If it fails, or its answer is implausible for these pincodes, we use our own estimate.
+async function drivingKm(from, to) {
+  const estimate = byPincode(from.area, to.area);
+  if (!config.mapsKey || !(await getSettings()).useGoogle) return estimate;
+  const key = JSON.stringify([from.address, to.address]);
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < TTL) return hit.km;
+  let km = estimate;
+  try {
+    const exact = await byGoogle(from.address, to.address);
+    if (exact >= straightKm(from.area, to.area) * 0.4 && exact <= estimate * 3 + 5) km = Math.max(exact, 0.5);
+  } catch (err) {
+    console.error('Google distance unavailable, using the pincode estimate:', err.message);
+  }
   if (cache.size >= 500) cache.delete(cache.keys().next().value);
   cache.set(key, { km, at: Date.now() });
   return km;
 }
 
-module.exports = { drivingKm };
+module.exports = { drivingKm, byPincode };

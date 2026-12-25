@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Aditya Jaiswal. All rights reserved. See LICENSE.
 import { useParams } from 'react-router-dom';
 import { Printer } from 'lucide-react';
 import { useAuth } from '../lib/auth';

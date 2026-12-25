@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Aditya Jaiswal. All rights reserved. See LICENSE.
 const mongoose = require('mongoose');
 
 const secret = ['password', 'verifyToken', 'verifyExpires', 'totpSecret', 'totpLastStep', 'resetPasswordToken', 'resetPasswordExpires', 'tokenVersion', '__v'];
@@ -7,6 +8,9 @@ const userSchema = new mongoose.Schema(
     name: { type: String, required: true },
     email: { type: String, required: true, unique: true },
     phone: String,
+    suspended: { type: Boolean, default: false },
+    drops: { type: Number, default: 0, min: 0 }, // prepaid deliveries left
+    addresses: [{ _id: false, label: String, pincode: String, line: String, note: String }],
     // Never loaded unless a query asks for it with .select('+password')
     password: { type: String, required: true, select: false },
     role: { type: String, enum: ['user', 'agent', 'admin'], default: 'user' },

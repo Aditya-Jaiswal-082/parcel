@@ -1,8 +1,10 @@
+// Copyright (c) 2026 Aditya Jaiswal. All rights reserved. See LICENSE.
 import { useState } from 'react';
 import { ChevronDown, Copy } from 'lucide-react';
-import { day, dayTime, money, priceOf, STATUS } from '../lib/format';
-import { Chip, FromTo, RouteTrack } from './bits';
+import { day, dayTime, FAILED, MEDICINE, money, PAID_BY, priceOf, PROBLEMS, short, STATUS } from '../lib/format';
+import { Chip, FromTo, Notice, RouteTrack } from './bits';
 import { useFeedback } from './feedback';
+import { Photos } from './Photo';
 
 const Facts = ({ rows }) => (
   <dl className="facts">
@@ -11,14 +13,15 @@ const Facts = ({ rows }) => (
 );
 const tel = (n) => n && <a href={`tel:${n.replace(/[^\d+]/g, '')}`}>{n}</a>;
 
-export default function ParcelCard({ d, track, details = true, actions, extra = [] }) {
+// Shows what matters now. Everything else, and the less common buttons, sit behind "More".
+export default function ParcelCard({ d, track, details = true, actions, more, notice, photos, extra = [] }) {
   const [open, setOpen] = useState(false);
   const { toast } = useFeedback();
   const copy = async () => {
     try { await navigator.clipboard.writeText(d.trackingId); toast('Tracking ID copied'); } catch { toast("Couldn't copy. Select the ID and copy it.", 'error'); }
   };
   return (
-    <article className={"parcel"}>
+    <article className="parcel">
       <header className="parcel-head">
         <span className="track-id">{d.trackingId}</span>
         <button type="button" className="icon-btn" aria-label={`Copy ${d.trackingId}`} onClick={copy}><Copy size={15} /></button>
@@ -27,26 +30,28 @@ export default function ParcelCard({ d, track, details = true, actions, extra = 
         {d.fragile && <span className="tag tag-red">Fragile</span>}
         <strong className="price">{money(priceOf(d))}</strong>
       </header>
-      {track && <RouteTrack status={d.status}/>}
+      {track && <RouteTrack status={d.status} />}
+      {d.problem?.open && <Notice kind="warn">{PROBLEMS[d.problem.reason]}{d.problem.note && `: ${d.problem.note}`}. The office is on it.</Notice>}
+      {d.status === 'retry' && <Notice kind="warn">{FAILED[d.attempts?.at(-1)?.reason] || 'Not delivered'}. It goes out once more on the next route, free of charge.</Notice>}
+      {notice}
       <FromTo
-        from={d.pickupAddress} fromNote={d.pickupUnit || d.additionalInfoPickup}
-        to={d.deliveryAddress} toNote={d.deliveryUnit || d.additionalInfoDelivery}
+        from={short(d.pickupAddress)} fromNote={d.pickupUnit || d.additionalInfoPickup}
+        to={short(d.deliveryAddress)} toNote={d.deliveryUnit || d.additionalInfoDelivery}
       />
-      <Facts rows={[
-        ['Contents', d.description],
-        ['Deliver by', d.deliveryDate && day(d.deliveryDate)],
-        ['Distance', d.estimatedDistance && `${d.estimatedDistance} km`],
-        ...extra,
-      ]} />
+      <p className="parcel-what">{d.description}{d.deliveryDate && `, by ${day(d.deliveryDate)}`}{d.estimatedDistance && `, ${d.estimatedDistance} km`}</p>
       {open && (
         <div className="parcel-more">
-          <Facts rows={[
-            ['Sender', d.senderName], ['Sender phone', tel(d.contactNumber)],
-            ['Recipient', d.recipientName], ['Recipient phone', tel(d.recipientContact)],
-            ['Weight', d.packageWeight && `${d.packageWeight.replace('-', ' to ')} kg`], ['Time', d.deliveryTime && d.deliveryTime !== 'anytime' && d.deliveryTime],
-            ['Signature', d.requiresSignature && 'Needed'], ['Packing', d.requiresPackaging && `Bring ${d.packagingType} packaging`],
-            ['Agent', d.assignedAgent?.name], ['Instructions', d.specialInstructions],
-          ]} />
+          <div className="stack">
+            <Facts rows={[
+              ['Sender', d.senderName], ['Sender phone', tel(d.contactNumber)],
+              ['Recipient', d.recipientName], ['Recipient phone', tel(d.recipientContact)],
+              ['Weight', d.packageWeight && `${d.packageWeight.replace('-', ' to ')} kg`], ['Time', d.deliveryTime && d.deliveryTime !== 'anytime' && d.deliveryTime],
+              ['Signature', d.requiresSignature && 'Needed'], ['Packing', d.requiresPackaging && `Bring ${d.packagingType} packaging`],
+              ['Type', MEDICINE[d.medicine]], ['Payment', d.paymentMethod && PAID_BY[d.paymentMethod]], ['Covered up to', d.cover > 0 && money(d.cover)],
+              ['Agent', d.assignedAgent?.name], ['Instructions', d.specialInstructions], ...extra,
+            ]} />
+            {photos && <Photos deliveryId={d._id} />}
+          </div>
           {d.statusUpdates?.length > 0 && (
             <ol className="timeline">
               {[...d.statusUpdates].reverse().map((u, i) => (
@@ -54,13 +59,14 @@ export default function ParcelCard({ d, track, details = true, actions, extra = 
               ))}
             </ol>
           )}
+          {more && <div className="acts more-acts">{more}</div>}
         </div>
       )}
-      <footer className="row">
+      <footer className="acts">
         {actions}
         {details && (
-          <button type="button" className="link-btn more" aria-expanded={open} onClick={() => setOpen(!open)}>
-            {open ? 'Hide details' : 'Details'} <ChevronDown size={16} />
+          <button type="button" className="btn btn-plain more" aria-expanded={open} onClick={() => setOpen(!open)}>
+            {open ? 'Less' : 'More'} <ChevronDown size={16} />
           </button>
         )}
       </footer>

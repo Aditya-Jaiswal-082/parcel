@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Aditya Jaiswal. All rights reserved. See LICENSE.
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { api } from './api';
@@ -7,28 +8,31 @@ const AuthContext = createContext(null);
 export const useAuth = () => useContext(AuthContext);
 
 export const homeFor = (role) =>
-  ({ admin: '/AdminDashboard', agent: '/AgentDashboard', user: '/UserDashboard' })[role] || '/login';
-
-export const savedKey = (userId) => `savedAddresses:${userId}`;
+  ({ admin: '/AdminDashboard', agent: '/agent-route', user: '/UserDashboard' })[role] || '/login';
 
 export function AuthProvider({ children }) {
   // undefined: still checking, null: signed out
   const [user, setUser] = useState(undefined);
 
   useEffect(() => {
-    api.get('/auth/me').then((r) => setUser(r.user), () => setUser(null));
+    // Only a clear "no" means signed out. A server that is asleep or unreachable is asked again.
+    let timer;
+    const ask = () => api.get('/auth/me').then((r) => setUser(r.user), (err) => {
+      if (err.status === 401) setUser(null);
+      else timer = setTimeout(ask, 5000);
+    });
+    ask();
     const ended = () => setUser(null);
     window.addEventListener('session-ended', ended);
-    return () => window.removeEventListener('session-ended', ended);
+    return () => { clearTimeout(timer); window.removeEventListener('session-ended', ended); };
   }, []);
 
   const logout = useCallback(
     async (everywhere = false) => {
       await api.post(everywhere ? '/auth/logout-all' : '/auth/logout');
-      if (user) localStorage.removeItem(savedKey(user.id));
       setUser(null);
     },
-    [user]
+    []
   );
 
   const value = useMemo(() => ({ user, setUser, logout }), [user, logout]);

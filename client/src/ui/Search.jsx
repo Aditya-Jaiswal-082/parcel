@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Aditya Jaiswal. All rights reserved. See LICENSE.
 import { Search as Icon } from 'lucide-react';
 
 export default function Search({ value, onChange, placeholder }) {

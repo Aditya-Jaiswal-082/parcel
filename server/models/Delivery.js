@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Aditya Jaiswal. All rights reserved. See LICENSE.
 // models/Delivery.js
 const mongoose = require('mongoose');
 
@@ -11,6 +12,9 @@ const StatusUpdateSchema = new mongoose.Schema({
       'assigned',
       'picked_up',     // Changed from 'onpickup'
       'in_transit',    // Changed from 'in progress'
+      'retry',         // Nobody could take it; goes out again on the next route
+      'returning',     // On its way back to the sender
+      'returned',
       'delivered',
       'cancelled'
     ]
@@ -82,6 +86,9 @@ const DeliverySchema = new mongoose.Schema({
       'assigned',
       'picked_up',
       'in_transit',
+      'retry',         // Nobody could take it; goes out again on the next route
+      'returning',     // On its way back to the sender
+      'returned',
       'delivered',
       'cancelled'
     ],
@@ -107,7 +114,7 @@ const DeliverySchema = new mongoose.Schema({
   },
   packageType: {
     type: String,
-    enum: ['document', 'electronics', 'clothing', 'food', 'gifts', 'other'],
+    enum: ['document', 'electronics', 'clothing', 'food', 'gifts', 'medicine', 'other'],
     default: 'other'
   },
   packageWeight: {
@@ -164,6 +171,36 @@ const DeliverySchema = new mongoose.Schema({
     total: Number
   },
 
+  pickupLine: String,
+  pickupPincode: String,
+  deliveryLine: String,
+  deliveryPincode: String,
+
+  // The recipient reads this to the agent, which proves the parcel was handed over
+  handoverCode: { type: String, select: false },
+  handoverTries: { type: Number, default: 0, select: false },
+
+  // Cash: taken at pickup by an agent, then handed in to the office
+  paidAt: Date,
+  cashBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  cashSettledAt: Date,
+  refundedAt: Date,
+
+  // prepaid takes one drop from the customer's balance
+  paymentMethod: { type: String, enum: ['cash', 'upi', 'prepaid'], default: 'cash' },
+  declaredValue: { type: Number, default: 0 },
+  cover: { type: Number, default: 0 }, // the most we pay for loss or damage, fixed at booking
+  medicine: { type: String, enum: ['none', 'otc', 'rx'], default: 'none' },
+  prescription: { type: String, enum: ['check', 'ok'], default: undefined }, // only for medicine that needs one
+  routeId: { type: mongoose.Schema.Types.ObjectId, ref: 'Route', default: null },
+  attempts: [{ _id: false, reason: String, note: String, at: Date }],
+  deliveredAt: Date,
+  customerRated: Boolean,
+  agentRated: Boolean,
+
+  problem: { reason: String, note: String, at: Date, open: Boolean },
+  rating: { stars: Number, comment: String, at: Date },
+
   // Sent by the booking page so a double click or retry can't create two orders
   requestId: String,
 
@@ -193,5 +230,7 @@ DeliverySchema.index(
 DeliverySchema.index({ assignedAgent: 1 });
 DeliverySchema.index({ status: 1 });
 DeliverySchema.index({ createdAt: -1 });
+DeliverySchema.index({ routeId: 1 });
+DeliverySchema.index({ cashBy: 1, cashSettledAt: 1 });
 
 module.exports = mongoose.model('Delivery', DeliverySchema);

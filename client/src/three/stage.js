@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Aditya Jaiswal. All rights reserved. See LICENSE.
 import { PCFShadowMap, WebGLRenderer } from 'three';
 
 // Owns the renderer and the frame loop. It stops drawing when the canvas is off screen

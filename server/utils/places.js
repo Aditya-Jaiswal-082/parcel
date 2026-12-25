@@ -1,33 +1,62 @@
-// Address suggestions. The browser asks us and we ask Google, so the key never leaves the server.
+// Copyright (c) 2026 Aditya Jaiswal. All rights reserved. See LICENSE.
+// Address suggestions. The browser asks us, and we ask the map service, so no key is exposed.
+// Google charges for each lookup, so it is used only when an admin turns it on. Otherwise we use Photon, a free service built on OpenStreetMap.
 const config = require('../config');
+const { getSettings } = require('./settings');
 
-const URL_BASE = 'https://places.googleapis.com/v1/';
+const CENTRE = { lat: 22.3072, lng: 73.1812 };
 
-async function google(path, fields, options = {}) {
-  const res = await fetch(URL_BASE + path, {
-    ...options,
-    headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': config.mapsKey, 'X-Goog-FieldMask': fields },
-    signal: AbortSignal.timeout(5000),
+async function google(input, session) {
+  const res = await fetch('https://places.googleapis.com/v1/places:autocomplete', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Goog-Api-Key': config.mapsKey,
+      'X-Goog-FieldMask': 'suggestions.placePrediction.text',
+    },
+    body: JSON.stringify({
+      input,
+      sessionToken: session,
+      includedRegionCodes: ['in'],
+      locationBias: { circle: { center: { latitude: CENTRE.lat, longitude: CENTRE.lng }, radius: 40000 } },
+    }),
+    signal: AbortSignal.timeout(4000),
   });
   const data = await res.json();
-  if (data.error) throw new Error(`Places API: ${data.error.status}`);
-  return data;
+  if (data.error) throw new Error(data.error.status);
+  return (data.suggestions || []).filter((s) => s.placePrediction).map((s) => s.placePrediction.text.text);
 }
 
-async function suggest(input, sessionToken) {
-  const data = await google('places:autocomplete', 'suggestions.placePrediction.placeId,suggestions.placePrediction.text', {
-    method: 'POST',
-    body: JSON.stringify({ input, sessionToken, includedRegionCodes: ['in'] }),
+async function photon(input) {
+  const params = new URLSearchParams({ q: input, lat: CENTRE.lat, lon: CENTRE.lng, limit: 6, lang: 'en', bbox: '72.9,22.1,73.5,22.55' });
+  const res = await fetch(`https://photon.komoot.io/api/?${params}`, {
+    headers: { 'User-Agent': 'parcel-booking-app/1.0' },
+    signal: AbortSignal.timeout(4000),
   });
-  return (data.suggestions || [])
-    .filter((s) => s.placePrediction)
-    .map(({ placePrediction: p }) => ({ id: p.placeId, text: p.text.text }));
+  if (!res.ok) throw new Error(`Photon answered ${res.status}`);
+  const data = await res.json();
+  return (data.features || []).map(({ properties: p }) =>
+    [p.name, [p.housenumber, p.street].filter(Boolean).join(' '), p.locality, p.district]
+      .filter((part, i, all) => part && all.indexOf(part) === i)
+      .join(', ')
+  );
 }
 
-// The full postal address, including the PIN code
-async function fullAddress(id, sessionToken) {
-  const data = await google(`places/${encodeURIComponent(id)}?sessionToken=${encodeURIComponent(sessionToken)}`, 'formattedAddress');
-  return data.formattedAddress;
+async function suggest(input, session) {
+  const paid = config.mapsKey && (await getSettings()).useGoogle;
+  let list;
+  try {
+    list = paid ? await google(input, session) : await photon(input);
+  } catch (err) {
+    if (!paid) throw err;
+    console.error('Google suggestions failed, trying Photon:', err.message);
+    list = await photon(input);
+  }
+  // The city, state and country are added from the pincode, so leave them out here
+  const tidy = list.map((t) =>
+    t.replace(/(,\s*(Vadodara|Baroda))?(,\s*Gujarat)?(\s+\d{6})?(,\s*India)?$/i, '').trim()
+  );
+  return [...new Set(tidy)].filter((t) => t.length > 3).slice(0, 5);
 }
 
-module.exports = { suggest, fullAddress };
+module.exports = { suggest };

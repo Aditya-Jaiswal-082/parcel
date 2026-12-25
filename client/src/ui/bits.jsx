@@ -1,4 +1,5 @@
-import { useId } from 'react';
+// Copyright (c) 2026 Aditya Jaiswal. All rights reserved. See LICENSE.
+import { useEffect, useId, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { STATUS, STOPS } from '../lib/format';
 
@@ -19,9 +20,9 @@ export function Field({ label, error, hint, as: Tag = 'input', children, classNa
   return (
     <div className={`field ${error ? 'has-error' : ''} ${className}`}>
       <label htmlFor={id}>{label}</label>
-      <Tag id={id} aria-invalid={!!error} aria-describedby={note ? `${id}-note` : undefined} {...rest}>
-        {children}
-      </Tag>
+      {Tag === 'select' || Tag === 'textarea'
+        ? <Tag id={id} aria-invalid={!!error} aria-describedby={note ? `${id}-note` : undefined} {...rest}>{children}</Tag>
+        : <Tag id={id} aria-invalid={!!error} aria-describedby={note ? `${id}-note` : undefined} {...rest} />}
       {note && <p id={`${id}-note`} className={error ? 'field-error' : 'field-hint'}>{note}</p>}
     </div>
   );
@@ -60,7 +61,13 @@ export function LoadError({ error, retry }) {
   );
 }
 
-export const Loading = () => <div className="loading" role="status"><span className="loading-box" aria-hidden="true" />Loading</div>;
+const SLOW = import.meta.env.DEV ? 'Waiting for the local server. In the server folder, run: npm run dev' : 'Waking the server. This can take up to a minute.';
+// A sleeping server takes up to a minute to answer, so say so instead of just spinning
+export function Loading() {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => { const t = setTimeout(() => setSlow(true), 4000); return () => clearTimeout(t); }, []);
+  return <div className="loading" role="status"><span className="loading-box" aria-hidden="true" />{slow ? SLOW : 'Loading'}</div>;
+}
 
 export const Skeleton = ({ rows = 3 }) => (
   <div className="stack" role="status" aria-label="Loading">

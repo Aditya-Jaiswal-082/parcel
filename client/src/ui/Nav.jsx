@@ -1,19 +1,24 @@
+// Copyright (c) 2026 Aditya Jaiswal. All rights reserved. See LICENSE.
 import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { Bell, ChevronDown, LogOut, Menu, User, X } from 'lucide-react';
+import { Bell, ChevronDown, House, LayoutGrid, LogOut, Menu, Package, Plus, Route, Search, Ticket, User, Wallet, X } from 'lucide-react';
+import { ADMIN_LINKS } from '../lib/admin';
 import { useAuth } from '../lib/auth';
 import { useFeedback } from './feedback';
+import { titleFor } from '../lib/seo';
 import { api } from '../lib/api';
 
 const LINKS = {
-  user: [['/UserDashboard', 'Overview'], ['/addtocart', 'Send a parcel'], ['/cart', 'My deliveries']],
-  agent: [['/AgentDashboard', 'Find jobs'], ['/agent-deliveries', 'My deliveries']],
-  admin: [
-    ['/AdminDashboard', 'All deliveries'],
-    ['/adminassigndelivery', 'Assign'],
-    ['/agentmonitor', 'Agents'],
-    ['/admin/users', 'People'],
-  ],
+  user: [['/UserDashboard', 'Overview'], ['/addtocart', 'Send a parcel'], ['/cart', 'My deliveries'], ['/prepaid', 'Prepaid']],
+  agent: [['/agent-route', 'My route'], ['/AgentDashboard', 'Find jobs'], ['/agent-deliveries', 'My deliveries'], ['/agent-earnings', 'My pay']],
+  admin: [['/AdminDashboard', 'Control centre'], ['/addtocart', 'Send a parcel']],
+};
+
+// The bar along the bottom on phones, within reach of a thumb
+const TABS = {
+  user: [['/UserDashboard', 'Home', House], ['/cart', 'Deliveries', Package], ['/addtocart', 'Send', Plus], ['/prepaid', 'Prepaid', Ticket]],
+  agent: [['/agent-route', 'Route', Route], ['/agent-deliveries', 'Deliveries', Package], ['/AgentDashboard', 'Jobs', Search], ['/agent-earnings', 'Pay', Wallet]],
+  admin: [['/AdminDashboard', 'Overview', LayoutGrid], ['/admin/deliveries', 'Deliveries', Package], ['/admin/routes', 'Routes', Route], ['/admin/payments', 'Payments', Wallet]],
 };
 
 export const Logo = () => (
@@ -35,14 +40,29 @@ export default function Nav() {
 
   useEffect(() => { setOpen(false); setMenu(false); }, [pathname]);
 
+  // Looks for news every 15 seconds and shows anything that arrived since the last look
+  const seen = useRef(null);
   useEffect(() => {
-    if (!user || user.step) return setUnread(0);
-    const load = () => !document.hidden && api.get('/notifications/unread-count').then((r) => setUnread(r.unread), () => {});
+    if (!user || user.step) { seen.current = null; return setUnread(0); }
+    const load = async () => {
+      if (document.hidden) return;
+      try {
+        const { unread, latest } = await api.get('/notifications/unread-count');
+        setUnread(unread);
+        const fresh = seen.current ? latest.filter((n) => !seen.current.has(n._id)) : [];
+        for (const n of fresh.reverse().slice(-2)) toast(n.message, 'news');
+        if (fresh.length) window.dispatchEvent(new Event('news'));
+        seen.current = new Set([...(seen.current || []), ...latest.map((n) => n._id)]);
+      } catch { /* try again next time */ }
+    };
     load();
-    const timer = setInterval(load, 60000);
+    const timer = setInterval(load, 15000);
     window.addEventListener('notifications-read', load);
-    return () => { clearInterval(timer); window.removeEventListener('notifications-read', load); };
-  }, [user, pathname]);
+    document.addEventListener('visibilitychange', load);
+    return () => { clearInterval(timer); window.removeEventListener('notifications-read', load); document.removeEventListener('visibilitychange', load); };
+  }, [user, toast]);
+
+  useEffect(() => { document.title = `${unread ? `(${unread}) ` : ''}${titleFor(pathname)}`; }, [unread, pathname]);
 
   useEffect(() => {
     if (!menu) return undefined;
@@ -64,15 +84,21 @@ export default function Nav() {
     }
   };
 
-  const links = user && !user.step ? LINKS[user.role] || [] : [];
+  const inside = user && !user.step;
+  const links = inside ? LINKS[user.role] || [] : [];
+  const tabs = inside && pathname !== '/addtocart' ? TABS[user.role] : null;
   return (
+    <>
     <header className={`nav ${pathname === '/' ? 'is-home' : ''}`}>
       <a className="skip" href="#main">Skip to content</a>
       <div className="wrap nav-row">
         <Link to="/" aria-label="Parcel Swift home"><Logo /></Link>
         <nav id="nav-links" className={`nav-links ${open ? 'is-open' : ''}`} aria-label="Main">
           {links.map(([to, label]) => <NavLink key={to} to={to}>{label}</NavLink>)}
+          {inside && user.role === 'admin' && ADMIN_LINKS.slice(1).map(([to, label]) => <NavLink key={to} to={to} className="only-mobile">{label}</NavLink>)}
+          {inside && user.role === 'user' && <NavLink to="/claims" className="only-mobile">Claims</NavLink>}
           <NavLink to="/track">Track</NavLink>
+          <NavLink to="/help">Help</NavLink>
           {user === null && <NavLink to="/login" className="only-mobile">Log in</NavLink>}
         </nav>
         <div className="nav-side">
@@ -92,6 +118,7 @@ export default function Nav() {
                   <div className="account-menu">
                     <p><strong>{user.name}</strong><small>{user.email}</small></p>
                     <Link to="/profile"><User size={18} /> Your account</Link>
+                    {user.role !== 'agent' && <Link to="/claims"><Ticket size={18} /> Claims</Link>}
                     <button type="button" onClick={leave}><LogOut size={18} /> Log out</button>
                   </div>
                 )}
@@ -104,12 +131,19 @@ export default function Nav() {
               <Link className="btn btn-primary" to="/signup">Sign up</Link>
             </>
           )}
-          <button type="button" className="icon-btn burger" aria-label={open ? 'Close menu' : 'Open menu'} aria-expanded={open} aria-controls="nav-links" onClick={() => setOpen(!open)}>
+          <button type="button" className={`icon-btn burger ${tabs ? 'has-tabs' : ''}`} aria-label={open ? 'Close menu' : 'Open menu'} aria-expanded={open} aria-controls="nav-links" onClick={() => setOpen(!open)}>
             {open ? <X size={24} /> : <Menu size={24} />}
           </button>
         </div>
       </div>
     </header>
+    {tabs && (
+      <nav className="tabbar" aria-label="Quick links">
+        {tabs.map(([to, label, Icon]) => <NavLink key={to} to={to}><Icon size={22} aria-hidden="true" />{label}</NavLink>)}
+        <button type="button" aria-expanded={open} aria-controls="nav-links" onClick={() => { setOpen(!open); window.scrollTo({ top: 0 }); }}>{open ? <X size={22} /> : <Menu size={22} />}{open ? 'Close' : 'Menu'}</button>
+      </nav>
+    )}
+    </>
   );
 }
 

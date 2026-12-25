@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Aditya Jaiswal. All rights reserved. See LICENSE.
 import {
   BoxGeometry, CanvasTexture, DirectionalLight, Group, HemisphereLight, Mesh, MeshLambertMaterial, PerspectiveCamera,
   PlaneGeometry, Scene, ShadowMaterial, SRGBColorSpace,

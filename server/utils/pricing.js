@@ -1,16 +1,29 @@
-// The only place prices are decided. The browser shows estimates; this is what is charged.
-// The browser asks for them through /rates, /estimate and /quote.
-const RATES = {
-  base: 25,
-  perKm: 10,
-  minimum: 30,
-  expressShare: 0.5,
-  fragile: 25,
-  signature: 15,
-  sameBuildingDiscount: 10,
-  weight: { '0-1': 0, '1-3': 20, '3-5': 40, '5-10': 80, '10+': 150 },
-  packaging: { small: 15, medium: 25, large: 40, 'extra-large': 60 },
-};
+// Copyright (c) 2026 Aditya Jaiswal. All rights reserved. See LICENSE.
+// The only place prices are worked out. The numbers come from the admin's Prices page.
+function priceFor(order, km, rates) {
+  const distanceCharge = Math.max(km, 0.1) * rates.perKm;
+  const weightCharge = rates.weight[order.packageWeight];
+  const sameBuildingDiscount = order.sameBuildingDelivery ? rates.sameBuildingDiscount : 0;
+  const subtotal = rates.base + distanceCharge + weightCharge - sameBuildingDiscount;
+  const urgencyCharge = order.urgency === 'express' ? Math.round((subtotal * rates.expressPercent) / 100) : 0;
+  const fragileCharge = order.fragile ? rates.fragile : 0;
+  const signatureCharge = order.requiresSignature ? rates.signature : 0;
+  const packagingCharge = order.requiresPackaging ? rates.packaging[order.packagingType] : 0;
+  const total = Math.round(
+    Math.max(rates.minimum, subtotal + urgencyCharge + fragileCharge + signatureCharge + packagingCharge)
+  );
+  return {
+    baseCharge: rates.base,
+    distanceCharge: Math.round(distanceCharge),
+    weightCharge,
+    urgencyCharge,
+    fragileCharge,
+    signatureCharge,
+    packagingCharge,
+    sameBuildingDiscount,
+    total,
+  };
+}
 
 const LABELS = {
   weight: { '0-1': 'Up to 1 kg', '1-3': '1 to 3 kg', '3-5': '3 to 5 kg', '5-10': '5 to 10 kg', '10+': 'Over 10 kg' },
@@ -21,38 +34,12 @@ const LABELS = {
     'extra-large': 'Extra large: appliances',
   },
 };
-const options = (kind) => Object.entries(RATES[kind]).map(([id, charge]) => ({ id, label: LABELS[kind][id], charge }));
 
 // The price list a customer sees
-const publicRates = () => {
-  const { base, perKm, expressShare, fragile, signature, sameBuildingDiscount } = RATES;
-  return { base, perKm, expressPercent: expressShare * 100, fragile, signature, sameBuildingDiscount, weight: options('weight'), packaging: options('packaging') };
-};
-
-function priceFor(order, km) {
-  const distance = Math.max(km, 0.1);
-  const distanceCharge = distance * RATES.perKm;
-  const weightCharge = RATES.weight[order.packageWeight];
-  const sameBuildingDiscount = order.sameBuildingDelivery ? RATES.sameBuildingDiscount : 0;
-  const subtotal = RATES.base + distanceCharge + weightCharge - sameBuildingDiscount;
-  const urgencyCharge = order.urgency === 'express' ? Math.round(subtotal * RATES.expressShare) : 0;
-  const fragileCharge = order.fragile ? RATES.fragile : 0;
-  const signatureCharge = order.requiresSignature ? RATES.signature : 0;
-  const packagingCharge = order.requiresPackaging ? RATES.packaging[order.packagingType] : 0;
-  const total = Math.round(
-    Math.max(RATES.minimum, subtotal + urgencyCharge + fragileCharge + signatureCharge + packagingCharge)
-  );
-  return {
-    baseCharge: RATES.base,
-    distanceCharge: Math.round(distanceCharge),
-    weightCharge,
-    urgencyCharge,
-    fragileCharge,
-    signatureCharge,
-    packagingCharge,
-    sameBuildingDiscount,
-    total,
-  };
+function publicRates(rates) {
+  const options = (kind) => Object.entries(LABELS[kind]).map(([id, label]) => ({ id, label, charge: rates[kind][id] }));
+  const { base, perKm, expressPercent, fragile, signature, sameBuildingDiscount } = rates;
+  return { base, perKm, expressPercent, fragile, signature, sameBuildingDiscount, weight: options('weight'), packaging: options('packaging') };
 }
 
 module.exports = { priceFor, publicRates };

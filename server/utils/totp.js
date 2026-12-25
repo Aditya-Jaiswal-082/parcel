@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Aditya Jaiswal. All rights reserved. See LICENSE.
 // Six-digit authenticator codes (RFC 6238), as used by Google Authenticator, Authy and 1Password.
 const crypto = require('crypto');
 const config = require('../config');

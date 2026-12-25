@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Aditya Jaiswal. All rights reserved. See LICENSE.
 import { useEffect, useRef, useState } from 'react';
 import { calm } from './bits';
 

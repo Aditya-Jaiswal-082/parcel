@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Aditya Jaiswal. All rights reserved. See LICENSE.
 import {
   BoxGeometry, BufferGeometry, CatmullRomCurve3, Color, ConeGeometry, CylinderGeometry, DirectionalLight, DoubleSide,
   Float32BufferAttribute, Group, HemisphereLight, IcosahedronGeometry, Line, LineBasicMaterial, Mesh,

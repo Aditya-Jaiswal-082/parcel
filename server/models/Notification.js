@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Aditya Jaiswal. All rights reserved. See LICENSE.
 // models/Notification.js
 const mongoose = require('mongoose');
 
@@ -18,7 +19,7 @@ const notificationSchema = new mongoose.Schema({
   },
   type: {
     type: String,
-    enum: ['delivery', 'assignment', 'status_update', 'order_confirmation', 'cancellation', 'system', 'general'],
+    enum: ['delivery', 'assignment', 'status_update', 'order_confirmation', 'cancellation', 'support', 'system', 'general'],
     default: 'general'
   },
   priority: {

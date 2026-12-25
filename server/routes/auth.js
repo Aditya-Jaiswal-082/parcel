@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Aditya Jaiswal. All rights reserved. See LICENSE.
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
@@ -17,10 +18,13 @@ const ROUNDS = 12;
 // Compared against when the email is unknown, so both cases take the same time
 const DUMMY_HASH = bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), ROUNDS);
 
+// If email isn't working on this server, no link can arrive, so nobody is held up by one.
+const isConfirmed = (u) => u.emailVerified !== false || !sendEmail.canDeliver();
+
 // All the browser ever learns about an account. step: what an admin must do before anything else opens.
 const publicUser = (u, mfa) => {
   const step = pendingStep(u, mfa);
-  return { id: u._id.toString(), name: u.name, email: u.email, role: u.role, emailVerified: u.emailVerified !== false, step };
+  return { id: u._id.toString(), name: u.name, email: u.email, role: u.role, phone: u.phone || '', emailVerified: isConfirmed(u), step };
 };
 
 // Sign up always creates a customer. Only an admin can change a role.
@@ -47,7 +51,14 @@ router.post(
   async (req, res) => {
     const user = await User.findByEmail(req.body.email, '+password');
     const match = await bcrypt.compare(req.body.password, user?.password || DUMMY_HASH);
-    if (!user || !match) return res.status(401).json({ error: 'Email or password is incorrect' });
+    if (!user || !match) {
+      // Said in the terminal of your own computer only. The page never reveals which emails have accounts.
+      if (process.env.NODE_ENV === 'development' && !config.isProd) {
+        console.log(`Login failed: ${user ? 'the password is wrong. Run "npm run reset-link -- <email>" to choose a new one.' : `no account with this email in database "${User.db.name}". Sign up, or check MONGO_URI in .env.`}`);
+      }
+      return res.status(401).json({ error: 'Email or password is incorrect' });
+    }
+    if (user.suspended) return res.status(403).json({ error: 'This account is paused. Contact support.' });
     if (bcrypt.getRounds(user.password) < ROUNDS) {
       user.password = await bcrypt.hash(req.body.password, ROUNDS);
       await user.save();
@@ -77,7 +88,15 @@ const code = z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code');
 router.post('/two-step/verify', authenticatePartial, limits.codeLimiter, body(z.object({ code })), async (req, res) => {
   if (!pendingStep(req.user, req.mfa)) return res.json({ user: publicUser(req.user, req.mfa) });
   const { totpSecret } = await User.findById(req.user._id).select('+totpSecret');
-  const step = totpSecret ? totp.matchStep(totp.open(totpSecret), req.body.code) : null;
+  let secret;
+  try {
+    secret = totpSecret && totp.open(totpSecret);
+  } catch {
+    // The secret is encrypted with JWT_SECRET, so it can't be read after that changes or on a server with a different one
+    console.error('Two-step login: the saved authenticator was made with a different JWT_SECRET. Use the same JWT_SECRET as the server it was set up on, or run "npm run reset-two-step -- <email>".');
+    return res.status(409).json({ error: "This server can't read your saved authenticator, because it was set up with a different JWT_SECRET. The server's terminal says how to fix it." });
+  }
+  const step = secret ? totp.matchStep(secret, req.body.code) : null;
   // Conditional update: each code works once, even if two requests arrive together
   const user =
     step !== null &&
@@ -103,7 +122,10 @@ router.post('/verify-email/:token', limits.resetLimiter, async (req, res) => {
 });
 
 router.post('/resend-verification', authenticate, limits.verifyLimiter, async (req, res) => {
-  if (req.user.emailVerified === false) await sendVerification(req.user);
+  if (req.user.emailVerified === false) {
+    const sent = await sendVerification(req.user);
+    if (!sent.ok) return res.status(502).json({ error: "We couldn't send the email. Try again later or contact support." });
+  }
   res.json({ message: `We sent a new link to ${req.user.email}` });
 });
 
@@ -157,4 +179,4 @@ router.post('/reset-password/:token', limits.resetLimiter, body(z.object({ passw
   res.json({ message: 'Password changed' });
 });
 
-module.exports = Object.assign(router, { ROUNDS, publicUser });
+module.exports = Object.assign(router, { ROUNDS, publicUser, isConfirmed });

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Aditya Jaiswal. All rights reserved. See LICENSE.
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../lib/api';
@@ -48,6 +49,7 @@ export default function Profile() {
       <Section title="Details" action="Save details"
         fields={(u) => [
           { label: 'Name', name: 'name', defaultValue: u.name, autoComplete: 'name', maxLength: 80 },
+          { label: 'Phone', name: 'phone', type: 'tel', defaultValue: u.phone, autoComplete: 'tel', maxLength: 15, hint: u.role === 'user' ? 'Filled in for you when you book' : 'So the office can reach you' },
           { label: 'Email', name: 'email', type: 'email', defaultValue: u.email, autoComplete: 'email' },
           { label: 'Current password', name: 'currentPassword', type: 'password', autoComplete: 'current-password', hint: 'Only needed to change your email' },
         ]}

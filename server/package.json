@@ -12,9 +12,11 @@
     "test": "node --test",
     "set-role": "node scripts/set-role.js",
     "reset-two-step": "node scripts/reset-two-step.js",
+    "reset-link": "node scripts/reset-link.js",
     "list-staff": "node scripts/list-staff.js"
   },
-  "license": "ISC",
+  "author": "Aditya Jaiswal",
+  "license": "SEE LICENSE IN LICENSE",
   "dependencies": {
     "bcryptjs": "^3.0.3",
     "cookie-parser": "^1.4.7",

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Aditya Jaiswal. All rights reserved. See LICENSE.
 const express = require('express');
 const Notification = require('../models/Notification');
 const { authenticate } = require('../middleware/authMiddleware');
@@ -25,8 +26,13 @@ router.get('/', query(paging), async (req, res) => {
   res.json({ items, total, unread });
 });
 
+// Checked every few seconds by open pages. latest lets them show what just happened.
 router.get('/unread-count', async (req, res) => {
-  res.json({ unread: await Notification.countDocuments(own(req, { read: false })) });
+  const [unread, latest] = await Promise.all([
+    Notification.countDocuments(own(req, { read: false })),
+    Notification.find(own(req, { read: false })).select('message type createdAt').sort({ createdAt: -1 }).limit(5).lean(),
+  ]);
+  res.json({ unread, latest });
 });
 
 // Without ids, marks everything as read

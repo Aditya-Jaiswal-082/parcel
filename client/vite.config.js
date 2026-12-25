@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Aditya Jaiswal. All rights reserved. See LICENSE.
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 

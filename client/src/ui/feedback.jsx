@@ -1,6 +1,7 @@
+// Copyright (c) 2026 Aditya Jaiswal. All rights reserved. See LICENSE.
 import { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
 import { CircleCheck, CircleAlert, X } from 'lucide-react';
-import { Button } from './bits';
+import { Button, Field } from './bits';
 
 const FeedbackContext = createContext(null);
 export const useFeedback = () => useContext(FeedbackContext);
@@ -17,15 +18,15 @@ export function FeedbackProvider({ children }) {
   const toast = useCallback(
     (text, kind = 'success') => {
       const id = ++nextId;
-      setToasts((t) => [...t.slice(-2), { id, text, kind }]);
-      setTimeout(() => dismiss(id), kind === 'error' ? 7000 : 4000);
+      setToasts((t) => [...t.filter((x) => x.text !== text).slice(-1), { id, text, kind }]);
+      setTimeout(() => dismiss(id), kind === 'news' ? 9000 : kind === 'error' ? 7000 : 4000);
     },
     [dismiss]
   );
 
-  // await confirm({...}) resolves to true or false
+  // await confirm({...}) resolves to false, or to the values of its fields (true when it has none)
   const confirm = useCallback((options) => {
-    setAsk(options);
+    setAsk({ ...options, key: ++nextId });
     dialog.current.showModal();
     return new Promise((resolve) => { answer.current = resolve; });
   }, []);
@@ -42,10 +43,27 @@ export function FeedbackProvider({ children }) {
       <dialog ref={dialog} className="dialog" aria-labelledby="ask-title" onClose={() => settle(false)}>
         <h2 id="ask-title">{ask?.title}</h2>
         <p>{ask?.body}</p>
-        <div className="row row-end">
-          <Button kind="quiet" onClick={() => settle(false)}>{ask?.no || 'Go back'}</Button>
-          <Button kind={ask?.danger ? 'danger' : 'primary'} onClick={() => settle(true)}>{ask?.yes}</Button>
-        </div>
+        <form
+          key={ask?.key}
+          onSubmit={(e) => {
+            e.preventDefault();
+            settle(ask.fields ? Object.fromEntries(new FormData(e.target)) : true);
+          }}
+        >
+          {ask?.fields && (
+            <div className="stack">
+              {ask.fields.map(({ options, ...f }) => (
+                <Field key={f.name} {...f} as={options ? 'select' : f.as}>
+                  {options?.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+                </Field>
+              ))}
+            </div>
+          )}
+          <div className="row row-end">
+            <Button kind="quiet" onClick={() => settle(false)}>{ask?.no || 'Go back'}</Button>
+            <Button type="submit" kind={ask?.danger ? 'danger' : 'primary'}>{ask?.yes}</Button>
+          </div>
+        </form>
       </dialog>
       <div className="toasts" role="status" aria-live="polite">
         {toasts.map((t) => (

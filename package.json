@@ -1,0 +1,11 @@
+{
+  "name": "parcelswift",
+  "version": "2.0.0",
+  "private": true,
+  "author": "Aditya Jaiswal",
+  "license": "SEE LICENSE IN LICENSE",
+  "scripts": {
+    "setup": "npm install --prefix server && npm install --prefix client",
+    "dev": "node dev.mjs"
+  }
+}

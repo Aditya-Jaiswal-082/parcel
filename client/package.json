@@ -2,13 +2,15 @@
   "name": "parcelswift-client",
   "version": "2.0.0",
   "private": true,
+  "author": "Aditya Jaiswal",
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "engines": {
     "node": ">=20.19"
   },
   "scripts": {
     "start": "vite",
-    "build": "vite build",
+    "build": "vite build && vite build --ssr src/prerender.jsx --outDir .prerender && node prerender.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Aditya Jaiswal. All rights reserved. See LICENSE.
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const config = require('../config');
@@ -36,6 +37,10 @@ const check = (allowPending) => async (req, res, next) => {
   if (!user || (user.tokenVersion || 0) !== payload.v) {
     endSession(res);
     return res.status(401).json({ error: 'Your session has ended. Log in again.' });
+  }
+  if (user.suspended) {
+    endSession(res);
+    return res.status(401).json({ error: 'This account is paused. Contact support.' });
   }
   req.user = user;
   req.mfa = payload.mfa === true;

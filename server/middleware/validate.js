@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Aditya Jaiswal. All rights reserved. See LICENSE.
 const mongoose = require('mongoose');
 const { z } = require('zod');
 
@@ -21,6 +22,7 @@ const objectId = z.string().refine((v) => /^[a-f\d]{24}$/i.test(v) && mongoose.i
 const idParam = (req, res, next, value) =>
   objectId.safeParse(value).success ? next() : res.status(400).json({ error: 'Invalid ID' });
 
+const pincode = z.string('Enter a pincode').trim().regex(/^[1-9]\d{5}$/, 'Enter a 6-digit pincode');
 const email = z.string('Enter your email').trim().max(254).pipe(z.email('Enter a valid email'));
 const name = z.string('Enter a name').trim().min(1, 'Enter a name').max(80, 'Name is too long');
 const password = z
@@ -29,13 +31,17 @@ const password = z
   // bcrypt silently ignores everything after 72 bytes
   .refine((v) => Buffer.byteLength(v) <= 72, 'Password is too long');
 
+const upiId = z.string('Enter your UPI ID').trim().toLowerCase().regex(/^[a-z0-9._-]{2,60}@[a-z][a-z0-9.]{1,30}$/, 'Enter a valid UPI ID, like name@bank');
+
 module.exports = {
+  upiId,
   z,
   body: (s) => parse('body', s),
   query: (s) => parse('query', s),
   objectId,
   idParam,
   email,
+  pincode,
   name,
   password,
 };

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Aditya Jaiswal. All rights reserved. See LICENSE.
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useData } from '../lib/useData';
@@ -6,7 +7,7 @@ import { Button, Chip, Field, FromTo, Notice, Page, RouteTrack, Skeleton } from 
 import Scene3D from '../ui/Scene3D';
 
 // Where each status falls in the city scene
-const PLACE = { pending: 0.25, created: 0.25, assigned: 0.29, picked_up: 0.5, in_transit: 0.74, delivered: 1 };
+const PLACE = { pending: 0.25, created: 0.25, assigned: 0.29, picked_up: 0.5, in_transit: 0.74, retry: 0.74, delivered: 1 };
 
 function Result({ id }) {
   const { data: d, error, loading } = useData(`/delivery/track/${encodeURIComponent(id)}`, { poll: 30000 });
@@ -25,7 +26,7 @@ function Result({ id }) {
           <p className="muted">Names, phone numbers and full addresses are only shown to the people involved.</p>
         </div>
         <ol className="timeline">
-          {[...d.statusUpdates].reverse().map((u, i) => <li key={i}><span>{STATUS[u.status]?.label}</span><time>{dayTime(u.timestamp)}</time></li>)}
+          {[...(d.statusUpdates || [])].reverse().map((u, i) => <li key={i}><span>{STATUS[u.status]?.label}</span><time>{dayTime(u.timestamp)}</time></li>)}
         </ol>
       </div>
     </article>

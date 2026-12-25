@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Aditya Jaiswal. All rights reserved. See LICENSE.
 // Usage: npm run set-role -- someone@example.com admin
 // Creates the first admin, or changes anyone's role, for people with database access.
 const mongoose = require('mongoose');
@@ -10,7 +11,7 @@ const User = require('../models/User');
     console.error('Usage: npm run set-role -- <email> <user|agent|admin>');
     process.exit(1);
   }
-  await mongoose.connect(config.mongoUri);
+  await mongoose.connect(config.mongoUri, { serverSelectionTimeoutMS: 15_000 });
   const user = await User.findByEmail(email);
   if (!user) {
     console.error('No account with that email. Sign up on the site first.');
@@ -20,4 +21,7 @@ const User = require('../models/User');
     console.log(`${user.email}: ${user.role} -> ${role}`);
   }
   await mongoose.disconnect();
-})();
+})().catch((err) => {
+  console.error(require('../utils/databaseError')(err));
+  process.exit(1);
+});

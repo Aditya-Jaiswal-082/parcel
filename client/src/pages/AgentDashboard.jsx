@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Aditya Jaiswal. All rights reserved. See LICENSE.
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../lib/api';
@@ -44,8 +45,8 @@ export default function AgentDashboard() {
 
   const s = stats.data || {};
   return (
-    <Page title="Find jobs" intro={`Hello, ${user.name.split(' ')[0]}. New jobs appear here on their own.`} actions={<Link className="btn btn-quiet" to="/agent-deliveries">My deliveries</Link>}>
-      <Tally items={[['Open jobs', s.totalAvailable], ['In progress', s.totalAssigned], ['Delivered today', s.completedToday], ["Today's order value", money(s.earnings)]]} />
+    <Page title="Find jobs" intro={`Hello, ${user.name.split(' ')[0]}. Single jobs you can take on top of your route.`} actions={<Link className="btn btn-quiet" to="/agent-deliveries">My deliveries</Link>}>
+      <Tally items={[['Open jobs', s.totalAvailable], ['In progress', s.totalAssigned], ['Delivered today', s.completedToday], ["Today's pay", money(s.earnings)]]} />
       <div className="toolbar">
         <Tabs label="Show" value={kind} onChange={setKind} options={[['all', 'All', list.length], ['express', 'Express', list.filter(KINDS.express).length], ['fragile', 'Fragile', list.filter(KINDS.fragile).length]]} />
         <select aria-label="Sort" value={sort} onChange={(e) => setSort(e.target.value)}>

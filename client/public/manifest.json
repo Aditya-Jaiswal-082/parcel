@@ -1,20 +1,21 @@
 {
-  "short_name": "Parcel Swift",
+  "id": "/",
   "name": "Parcel Swift",
-  "icons": [
-    {
-      "src": "icon-512.png",
-      "sizes": "512x512",
-      "type": "image/png"
-    },
-    {
-      "src": "apple-touch-icon.png",
-      "sizes": "180x180",
-      "type": "image/png"
-    }
-  ],
-  "start_url": "/",
+  "short_name": "Parcel Swift",
+  "description": "Send a parcel across Vadodara, door to door.",
+  "start_url": "/dashboard",
+  "scope": "/",
   "display": "standalone",
-  "theme_color": "#dfe8ea",
-  "background_color": "#ffffff"
+  "lang": "en-IN",
+  "theme_color": "#ffffff",
+  "background_color": "#dfe8ea",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icon-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Send a parcel", "url": "/addtocart", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Track a parcel", "url": "/track", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] }
+  ]
 }
